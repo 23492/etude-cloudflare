@@ -157,13 +157,15 @@ async function deviceFor(env, req) {
   return row;
 }
 
+// One account per email, created at the first sign-in. Two sign-ins at once (two tabs, two devices) end up in
+// the same new account: INSERT OR IGNORE plus a lookup by email instead of a second INSERT that fails on UNIQUE.
 async function accountForEmail(env, email) {
   let a = await env.DB.prepare("SELECT * FROM accounts WHERE email=?").bind(email).first();
   if (!a) {
     const id = "acc_" + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-    await env.DB.prepare("INSERT INTO accounts (id,email) VALUES (?,?)").bind(id, email).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO vaults (account_id) VALUES (?)").bind(id).run();
-    a = await env.DB.prepare("SELECT * FROM accounts WHERE id=?").bind(id).first();
+    await env.DB.prepare("INSERT OR IGNORE INTO accounts (id,email) VALUES (?,?)").bind(id, email).run();
+    a = await env.DB.prepare("SELECT * FROM accounts WHERE email=?").bind(email).first();
+    await env.DB.prepare("INSERT OR IGNORE INTO vaults (account_id) VALUES (?)").bind(a.id).run();
   }
   return a;
 }

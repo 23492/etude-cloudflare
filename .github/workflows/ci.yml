@@ -94,6 +94,7 @@ jobs:
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8790/health && break; sleep 2; done
           node test/access.mjs http://127.0.0.1:8790 http://127.0.0.1:8799
           node test/aliases.mjs http://127.0.0.1:8790 http://127.0.0.1:8799
+          node test/colleagues.mjs http://127.0.0.1:8790 http://127.0.0.1:8799
       - name: Etude deps
         working-directory: etude
         run: npm ci --no-audit --no-fund
