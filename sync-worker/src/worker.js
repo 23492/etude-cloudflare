@@ -117,7 +117,33 @@ async function verifyAccessJwt(env, jwt) {
 const accessOn = (env) => !!(env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD);
 async function accessEmail(env, req) {
   if (!accessOn(env)) return null;
-  return verifyAccessJwt(env, req.headers.get("cf-access-jwt-assertion")).catch(() => null);
+  const email = await verifyAccessJwt(env, req.headers.get("cf-access-jwt-assertion")).catch(() => null);
+  return email && canonicalEmail(env, email);
+}
+
+// ---------------------------------------------------------------- account aliases
+// ACCESS_ALIASES (Worker secret or var, never in the repo): "alias@a.tld=owner@b.tld[,alias2=owner2]".
+// Each listed alias signs in to the account of its owner (same collection, vault and devices).
+// Exact addresses only: no wildcards, no domains. Malformed entries are ignored. An address that is
+// not listed maps to itself, so everyone else behaves as before.
+const PLAIN_EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+let aliasCache = { raw: null, map: new Map() };
+function parseAliases(raw) {
+  const map = new Map();
+  for (const entry of String(raw || "").split(/[,\n]/)) {
+    const parts = entry.split("=");
+    if (parts.length !== 2) continue;
+    const from = parts[0].trim().toLowerCase();
+    const to = parts[1].trim().toLowerCase();
+    if (!PLAIN_EMAIL.test(from) || !PLAIN_EMAIL.test(to) || from === to) continue;
+    map.set(from, to);
+  }
+  return map;
+}
+function canonicalEmail(env, email) {
+  const e = String(email || "").trim().toLowerCase();
+  if (aliasCache.raw !== (env.ACCESS_ALIASES || "")) aliasCache = { raw: env.ACCESS_ALIASES || "", map: parseAliases(env.ACCESS_ALIASES) };
+  return aliasCache.map.get(e) || e;
 }
 
 // ---------------------------------------------------------------- auth
@@ -362,6 +388,7 @@ async function handle(req, env) {
       inv = await env.DB.prepare("SELECT email FROM invites WHERE token_hash=? AND revoked=0").bind(await sha256(raw)).first();
     }
     if (!inv) return err(401, "invalid_token", "This sign-in link is not valid or was already used.");
+    inv.email = canonicalEmail(env, inv.email); // an invite or magic link for an alias opens the owner's account
     const revoked = await env.DB.prepare("SELECT 1 FROM blocked WHERE email=?").bind(inv.email).first();
     if (revoked) return err(403, "revoked", "This account is blocked.");
     const a = await accountForEmail(env, inv.email);

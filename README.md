@@ -57,6 +57,8 @@ Put a self-hosted Access application in front of your domain and set two reposit
 
 With both set, people sign in once through Access and the app links itself to Sync without a code: the bundled `autolink.js` asks `/v1/auth/access` for a one-time token, the worker issues it only after verifying the Access JWT (RS256 signature against your team's certs, audience, issuer and expiry), and creates the account for that email if needed. Behind Access every device token only works for the person Access says is making the request. Who may use the app is managed entirely in Access policies.
 
+To let one person sign in with a second address (say a work and a personal mail) and land in the same collection, set the Worker secret `ACCESS_ALIASES` to `alias@work.tld=owner@home.tld` (several pairs separated by commas): `wrangler secret put ACCESS_ALIASES --name etude-sync`. Only exact addresses count; wildcards, bare domains and malformed pairs are ignored, and every address that is not listed keeps its own account. The alias opens the owner's account by every route (Access, admin magic link, invite), shares its AI quota, and is blocked when the owner is. Keep it a secret rather than a repository variable so the addresses stay out of the repo and the CI logs; deploys leave secrets in place. An account the alias created before it was listed stays in the database untouched.
+
 Admin endpoints: `POST /admin/link` (one-time `#link=` magic link for an email), `POST /admin/block` (block an email and drop its devices), `GET /admin/stats`.
 
 ## AI grading proxy (optional)
