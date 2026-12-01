@@ -216,4 +216,4 @@ jobs:
         run: |
           title="Etude $REF does not pass the sync tests"
           if gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then exit 0; fi
-          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The daily update check found Etude $REF, but it failed the tests. The deployed version stays at ${{ needs.resolve.outputs.pinned }}. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The daily update check found Etude $REF, but it failed the tests, or one of patches/*.patch no longer applies to it. The deployed version stays at ${{ needs.resolve.outputs.pinned }}. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
