@@ -1,0 +1,170 @@
+diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
+index dc2f09b..892a474 100644
+--- a/web/src/components/card-frame.tsx
++++ b/web/src/components/card-frame.tsx
+@@ -2,6 +2,7 @@
+ // the app only through postMessage, so a shared deck can't touch your data.
+ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+ import { cn } from "@/lib/utils";
++import { Button } from "@/components/ui/button";
+ import { api, type Grade } from "@/lib/api";
+ import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
+ import { etudeFetch, isLocal } from "@/lib/transport";
+@@ -129,12 +130,32 @@ const typeOfSrc = (src?: string) => {
+ export function forgetTypePrefs(type: string) {
+   prefCache.delete(type);
+ }
++// How long a card waits for its type's preferences before it starts without them. A request that hangs (the core
++// busy or gone) would otherwise keep the card from starting, and every later card of that type with it.
++const PREFS_TIMEOUT_MS = 2000;
+ function prefsFor(type: string | null): Promise<Record<string, unknown>> {
+   if (!type) return Promise.resolve({});
+   if (!prefCache.has(type)) prefCache.set(type, api.typePrefs(type).catch(() => ({})));
+-  return prefCache.get(type)!;
++  const cached = prefCache.get(type)!;
++  return new Promise((resolve) => {
++    const timer = setTimeout(() => {
++      // Ask again for the next card instead of waiting on the same request.
++      if (prefCache.get(type) === cached) prefCache.delete(type);
++      resolve({});
++    }, PREFS_TIMEOUT_MS);
++    void cached.then((prefs) => {
++      clearTimeout(timer);
++      resolve(prefs);
++    });
++  });
+ }
+ 
++// A served card that hasn't started (no "mounted") this long after its frame was put up is loaded again, a few times,
++// and then shows an error with a button to try again: a frame whose HTML, preferences or start never came would
++// otherwise stay empty with nothing to say so. Only time with the page visible counts.
++const START_TIMEOUT_MS = 6000;
++const START_RETRIES = 2;
++
+ // The serverless builds' page runs only scripts carrying its nonce (src/browser/csp-boot.js), and a
+ // srcdoc frame inherits that policy: the frame's scripts get the nonce where the worker left this
+ // placeholder (src/browser/frame-local.ts, FRAME_NONCE).
+@@ -198,7 +219,44 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+   const [loaded, setLoaded] = useState(false);
+   const latest = useRef(props);
+   latest.current = props;
+-  const onField = useFieldOnScreen(iframe, props.frameKey);
++  // Loading a served card again when it doesn't start (see START_TIMEOUT_MS). `n` counts the loads of this frameKey,
++  // `from` is where the current run of tries began (Try again starts a new run), `failed` why the last one gave up.
++  // Previews (galleries of many frames at once) are left as they were.
++  const watched = !!props.src && props.html === undefined && props.mode !== "preview";
++  const [tries, setTries] = useState({ key: props.frameKey, n: 0, from: 0, failed: null as string | null });
++  const run = tries.key === props.frameKey ? tries : { key: props.frameKey, n: 0, from: 0, failed: null };
++  const loadKey = run.n ? `${props.frameKey}#${run.n}` : props.frameKey;
++  const tryKey = useRef(loadKey);
++  tryKey.current = loadKey;
++  // `key` is the load that failed: a late report from an earlier load changes nothing.
++  const giveUp = useCallback((key: string, why: string) => {
++    if (key !== tryKey.current) return;
++    const p = latest.current;
++    const type = typeOfSrc(p.src);
++    if (type) forgetTypePrefs(type);
++    setTries((t) => {
++      const cur = t.key === p.frameKey ? t : { key: p.frameKey, n: 0, from: 0, failed: null };
++      if (cur.failed) return t;
++      if (cur.n - cur.from < START_RETRIES) {
++        console.warn(`card frame ${p.src}: ${why}; loading it again`);
++        return { ...cur, n: cur.n + 1 };
++      }
++      console.error(`card frame ${p.src}: ${why}; giving up`);
++      return { ...cur, failed: why };
++    });
++  }, []);
++  const failed = watched ? run.failed : null;
++  useEffect(() => {
++    if (!failed) return;
++    latest.current.onReady?.(false);
++    latest.current.onError?.(`the card didn't load (${failed})`);
++  }, [failed]);
++  const tryAgain = () => {
++    const type = typeOfSrc(props.src);
++    if (type) forgetTypePrefs(type);
++    setTries({ key: props.frameKey, n: run.n + 1, from: run.n + 1, failed: null });
++  };
++  const onField = useFieldOnScreen(iframe, loadKey);
+ 
+   const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
+     iframe.current?.contentWindow?.postMessage({ etude: 1, ...msg }, "*", transfer);
+@@ -244,15 +302,38 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+   useEffect(() => {
+     if (!local) return;
+     let live = true;
++    const key = loadKey;
+     setLocalHtml(null);
+     etudeFetch(props.src!)
+-      .then((r) => r.text())
++      .then((r) => {
++        // An error page isn't the card: shown as the frame, it would never start.
++        if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
++        return r.text();
++      })
+       .then((html) => live && setLocalHtml(html))
+-      .catch((e) => latest.current.onError?.(String(e?.message ?? e)));
++      .catch((e) => live && giveUp(key, String(e?.message ?? e)));
+     return () => {
+       live = false;
+     };
+-  }, [local, props.src, props.frameKey]);
++  }, [local, props.src, loadKey, giveUp]);
++
++  // The watchdog: no "mounted" in time, load the frame again (or give up, see giveUp).
++  useEffect(() => {
++    if (!watched || loaded || failed) return;
++    const key = loadKey;
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    const arm = () => {
++      clearTimeout(timer);
++      if (document.visibilityState === "hidden") return;
++      timer = setTimeout(() => giveUp(key, `no start after ${START_TIMEOUT_MS / 1000} s`), START_TIMEOUT_MS);
++    };
++    arm();
++    document.addEventListener("visibilitychange", arm);
++    return () => {
++      clearTimeout(timer);
++      document.removeEventListener("visibilitychange", arm);
++    };
++  }, [watched, loaded, failed, loadKey, giveUp]);
+ 
+   // With a server, unsaved HTML (type editor, Market previews) is posted once and loaded by URL:
+   // a srcdoc frame inherits the app page's Content-Security-Policy, which blocks a card's inline code.
+@@ -442,7 +523,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+       midiUnsub = null;
+       window.removeEventListener("message", onMessage);
+     };
+-  }, [props.frameKey, post, onField]);
++  }, [loadKey, post, onField]);
+ 
+   const localDoc = (html: string | undefined) => (html !== undefined && isLocal() ? withPageNonce(html) : html);
+ 
+@@ -466,9 +547,25 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+     };
+   }, [post]);
+ 
++  if (failed) {
++    return (
++      <div
++        role="alert"
++        className={cn("flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-destructive/40 p-6 text-center text-sm", props.className)}
++        style={{ minHeight: Math.max(height, 120) }}
++      >
++        <p className="font-semibold">Card error</p>
++        <p className="text-muted-foreground">This card didn't load ({failed}).</p>
++        <Button type="button" variant="outline" size="sm" onClick={tryAgain}>
++          Try again
++        </Button>
++      </div>
++    );
++  }
++
+   return (
+     <iframe
+-      key={props.frameKey}
++      key={loadKey}
+       ref={iframe}
+       title="card"
+       sandbox="allow-scripts"
