@@ -32,6 +32,7 @@ A daily workflow checks Etude's latest release. When there is a new one, CI buil
 `scripts/patch-etude.sh` applies every `patches/*.patch` to the Etude checkout before the build, in name order. A patch that no longer applies to a new Etude release fails `build-app`, so the daily check neither bumps `etude.ref` nor deploys and opens an issue instead; the change is never dropped silently. Then rebase the patch on the new release, or delete it when Etude does the same thing itself.
 
 - `0001-app-keys-to-card.patch`: on the study page, Enter and Space pressed while the focus is in the app (after a click in the sidebar, say) go to the card first, for cards that ask for it with a `data-etude-keys` attribute. The app handles the key itself only when the card doesn't call `preventDefault()`. Cards without the attribute behave exactly as before. The message format is in the patch's addition to Etude's `docs/types.md`.
+- `0002-card-frame-watchdog.patch`: a card frame that doesn't start within 6 seconds (its HTML, its type's preferences or the card's start never came) is loaded again, twice at most, and then shows "Card error" with a Try again button, instead of staying empty under the card's label with Check still on. Waiting for a type's preferences stops after 2 seconds (the card then starts with none), and a frame the core answers with an error status counts as a failed load. Healthy cards load exactly as before; previews (type galleries) are left alone.
 
 ## Deploy
 
