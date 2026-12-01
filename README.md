@@ -19,12 +19,19 @@ This project is not affiliated with Etude. The protocol is reconstructed from Et
 | `sync-worker/test/smoke.mjs` | Protocol smoke test against a running worker |
 | `sync-worker/test/outbox-proxy.mjs` | Test-only proxy that lets Etude's own sync test sign in |
 | `scripts/patch-etude.sh` | Points an Etude checkout at your Sync URL instead of sync.etude.study |
+| `patches/*.patch` | Our own changes to the Etude app, applied by `patch-etude.sh` on every build (see below) |
 | `planner.ref`, `scripts/fetch-planner.sh` | The certification planner from dsh-etude, pinned |
 | `.github/workflows/ci.yml` | Builds the app, runs the smoke test and Etude's sync property test |
 
 ## Staying up to date with Etude
 
 A daily workflow checks Etude's latest release. When there is a new one, CI builds it and runs Etude's own cloud sync property test against this worker. If that passes, the bot commits the new tag to `etude.ref` and deploys it. If it fails, the deployed version stays as it is and an issue is opened, so a protocol change in Etude never breaks your Sync.
+
+## Own changes to the app
+
+`scripts/patch-etude.sh` applies every `patches/*.patch` to the Etude checkout before the build, in name order. A patch that no longer applies to a new Etude release fails `build-app`, so the daily check neither bumps `etude.ref` nor deploys and opens an issue instead; the change is never dropped silently. Then rebase the patch on the new release, or delete it when Etude does the same thing itself.
+
+- `0001-app-keys-to-card.patch`: on the study page, Enter and Space pressed while the focus is in the app (after a click in the sidebar, say) go to the card first, for cards that ask for it with a `data-etude-keys` attribute. The app handles the key itself only when the card doesn't call `preventDefault()`. Cards without the attribute behave exactly as before. The message format is in the patch's addition to Etude's `docs/types.md`.
 
 ## Deploy
 

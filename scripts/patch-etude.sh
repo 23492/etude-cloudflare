@@ -2,11 +2,19 @@
 # Prepares an Etude checkout for this deployment:
 #  1. points the Sync/account default at our own server instead of sync.etude.study
 #  2. adds app-addon/autolink.js (automatic Sync sign-in via Cloudflare Access or a #link= magic link)
+#  3. applies our own app changes, patches/*.patch, in name order. A patch that no longer applies fails the
+#     build, so a scheduled Etude bump stops (no bump, no deploy, an issue) instead of dropping the change.
 # Usage: scripts/patch-etude.sh <etude-checkout> <sync-url>
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$1"; url="${2%/}"
 cd "$dir"
+for p in "$here"/patches/*.patch; do
+  [ -e "$p" ] || continue
+  git apply --check "$p" 2>&1 || { echo "patch no longer applies to this Etude version: patches/$(basename "$p"). Rebase it on the new release (or drop it if Etude now does the same)." >&2; exit 1; }
+  git apply "$p"
+  echo "applied patches/$(basename "$p")"
+done
 files=(src/core/account.ts src/core/telemetry.ts web/src/components/settings-sync.tsx web/src/components/onboarding.tsx web/src/components/settings-account.tsx)
 for f in "${files[@]}"; do
   grep -q 'https://sync.etude.study' "$f" || { echo "patch target moved: $f no longer mentions sync.etude.study" >&2; exit 1; }
