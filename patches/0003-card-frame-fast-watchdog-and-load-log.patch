@@ -1,0 +1,268 @@
+diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
+index 892a474..55ba5b5 100644
+--- a/web/src/components/card-frame.tsx
++++ b/web/src/components/card-frame.tsx
+@@ -7,7 +7,7 @@ import { api, type Grade } from "@/lib/api";
+ import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
+ import { etudeFetch, isLocal } from "@/lib/transport";
+ import { safeDecodeURIComponent } from "@/lib/http";
+-import { MEDIA_EVENT, MEDIA_STATE_EVENT, mediaPending } from "@/lib/sync";
++import { MEDIA_EVENT, MEDIA_STATE_EVENT, mediaPending, syncing, type SyncSeen } from "@/lib/sync";
+ import { useFieldOnScreen } from "@/lib/field-on-screen";
+ import { connectMidi, subscribeMidi } from "@/lib/midi";
+ 
+@@ -131,9 +131,10 @@ export function forgetTypePrefs(type: string) {
+   prefCache.delete(type);
+ }
+ // How long a card waits for its type's preferences before it starts without them. A request that hangs (the core
+-// busy or gone) would otherwise keep the card from starting, and every later card of that type with it.
+-const PREFS_TIMEOUT_MS = 2000;
+-function prefsFor(type: string | null): Promise<Record<string, unknown>> {
++// busy or gone) would otherwise keep the card from starting, and every later card of that type with it. Well within
++// the first START_TIMEOUTS_MS, so a card whose preferences hang starts instead of being loaded again.
++const PREFS_TIMEOUT_MS = 500;
++function prefsFor(type: string | null, note: LoadNote = () => {}): Promise<Record<string, unknown>> {
+   if (!type) return Promise.resolve({});
+   if (!prefCache.has(type)) prefCache.set(type, api.typePrefs(type).catch(() => ({})));
+   const cached = prefCache.get(type)!;
+@@ -141,20 +142,77 @@ function prefsFor(type: string | null): Promise<Record<string, unknown>> {
+     const timer = setTimeout(() => {
+       // Ask again for the next card instead of waiting on the same request.
+       if (prefCache.get(type) === cached) prefCache.delete(type);
++      note(`prefs: none after ${PREFS_TIMEOUT_MS} ms, starting without`);
+       resolve({});
+     }, PREFS_TIMEOUT_MS);
+     void cached.then((prefs) => {
+       clearTimeout(timer);
++      note("prefs");
+       resolve(prefs);
+     });
+   });
+ }
+ 
+-// A served card that hasn't started (no "mounted") this long after its frame was put up is loaded again, a few times,
+-// and then shows an error with a button to try again: a frame whose HTML, preferences or start never came would
+-// otherwise stay empty with nothing to say so. Only time with the page visible counts.
+-const START_TIMEOUT_MS = 6000;
+-const START_RETRIES = 2;
++// A served card that hasn't started (no "mounted") this long after its frame was put up is loaded again, and then
++// shows an error with a button to try again: a frame whose HTML, preferences or start never came would otherwise stay
++// empty with nothing to say so. One time per load, each longer than the last, so a slow card that is fine still gets
++// there. A card starts in well under 0.2 s (0.5 s on a CPU four times slower); see patches/0003 in etude-cloudflare.
++// Only time with the page visible counts.
++const START_TIMEOUTS_MS = [1000, 2000, 4000];
++
++// What each load of a served card did and when, kept in this browser to see afterwards which step a card that didn't
++// start was stuck on: in the console, copy(etudeCardLog()). One line per load, the last LOG_MAX loads.
++type LoadNote = (step: string, now?: boolean) => void;
++const LOG_KEY = "etude-card-log";
++const LOG_MAX = 200;
++let loadLog: string[][] | null = null;
++let logTimer: ReturnType<typeof setTimeout> | undefined;
++const loads = () => {
++  if (!loadLog) {
++    try {
++      loadLog = JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]");
++    } catch {}
++    if (!Array.isArray(loadLog)) loadLog = [];
++  }
++  return loadLog;
++};
++const saveLog = () => {
++  clearTimeout(logTimer);
++  try {
++    localStorage.setItem(LOG_KEY, JSON.stringify(loads()));
++  } catch {}
++};
++function startLoad(what: string): LoadNote {
++  const t0 = performance.now();
++  const line = [`${new Date().toISOString()} ${what}`];
++  const log = loads();
++  log.push(line);
++  log.splice(0, log.length - LOG_MAX);
++  return (step, now) => {
++    line.push(`${Math.round(performance.now() - t0)} ${step}`);
++    clearTimeout(logTimer);
++    if (now) saveLog();
++    else logTimer = setTimeout(saveLog, 1000);
++  };
++}
++const cardLog = () => loads().map((l) => l.join(" | ")).join("\n");
++if (typeof window !== "undefined") {
++  (window as { etudeCardLog?: () => string }).etudeCardLog = cardLog;
++  window.addEventListener("pagehide", saveLog);
++}
++// Whether the core answers at all, noted when a card didn't start: a core that is busy (a sync) or gone looks the same
++// from the card.
++function probeCore(note: LoadNote) {
++  const t0 = performance.now();
++  const timer = setTimeout(() => note("core: no answer after 1 s", true), 1000);
++  etudeFetch("/api/sync/status")
++    .then((r) => r.json() as Promise<SyncSeen>)
++    .then(
++      (st) => note(`core answered in ${Math.round(performance.now() - t0)} ms (last sync ${st?.lastSync ?? "none"}${st?.media?.active ? ", media syncing" : ""})`, true),
++      (e) => note(`core: ${e?.message ?? e}`, true),
++    )
++    .finally(() => clearTimeout(timer));
++}
+ 
+ // The serverless builds' page runs only scripts carrying its nonce (src/browser/csp-boot.js), and a
+ // srcdoc frame inherits that policy: the frame's scripts get the nonce where the worker left this
+@@ -228,24 +286,32 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+   const loadKey = run.n ? `${props.frameKey}#${run.n}` : props.frameKey;
+   const tryKey = useRef(loadKey);
+   tryKey.current = loadKey;
++  // This load's line in the card load log (see startLoad).
++  const note = useRef<LoadNote>(() => {});
+   // `key` is the load that failed: a late report from an earlier load changes nothing.
+   const giveUp = useCallback((key: string, why: string) => {
+     if (key !== tryKey.current) return;
+     const p = latest.current;
+     const type = typeOfSrc(p.src);
+     if (type) forgetTypePrefs(type);
++    const noteFailed = note.current;
+     setTries((t) => {
+       const cur = t.key === p.frameKey ? t : { key: p.frameKey, n: 0, from: 0, failed: null };
+       if (cur.failed) return t;
+-      if (cur.n - cur.from < START_RETRIES) {
++      const sync = syncing() ? " (sync running)" : "";
++      if (cur.n - cur.from < START_TIMEOUTS_MS.length - 1) {
+         console.warn(`card frame ${p.src}: ${why}; loading it again`);
++        noteFailed(`${why}${sync}; loading it again`, true);
+         return { ...cur, n: cur.n + 1 };
+       }
+       console.error(`card frame ${p.src}: ${why}; giving up`);
++      noteFailed(`${why}${sync}; giving up`, true);
+       return { ...cur, failed: why };
+     });
++    probeCore(noteFailed);
+   }, []);
+   const failed = watched ? run.failed : null;
++  const startTimeout = START_TIMEOUTS_MS[Math.min(run.n - run.from, START_TIMEOUTS_MS.length - 1)];
+   useEffect(() => {
+     if (!failed) return;
+     latest.current.onReady?.(false);
+@@ -299,13 +365,25 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+   // sandboxed frame loaded by URL wouldn't work offline: the service worker doesn't serve it.)
+   const local = isLocal() && !props.html && !!props.src;
+   const [localHtml, setLocalHtml] = useState<string | null>(null);
++  // Declared before the effects that note steps, so it runs first.
++  useEffect(() => {
++    if (!watched || failed) return;
++    note.current = startLoad(`${props.src} ${loadKey} try ${run.n - run.from + 1}, waits ${startTimeout / 1000} s, page up ${Math.round(performance.now() / 1000)} s${syncing() ? ", sync running" : ""}${document.visibilityState === "hidden" ? ", tab hidden" : ""}`);
++    return () => {
++      note.current = () => {};
++    };
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [watched, failed, loadKey]);
+   useEffect(() => {
+     if (!local) return;
+     let live = true;
+     const key = loadKey;
++    const noteHtml = note.current;
+     setLocalHtml(null);
++    noteHtml("html asked");
+     etudeFetch(props.src!)
+       .then((r) => {
++        noteHtml(`html ${r.status}`);
+         // An error page isn't the card: shown as the frame, it would never start.
+         if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
+         return r.text();
+@@ -325,7 +403,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+     const arm = () => {
+       clearTimeout(timer);
+       if (document.visibilityState === "hidden") return;
+-      timer = setTimeout(() => giveUp(key, `no start after ${START_TIMEOUT_MS / 1000} s`), START_TIMEOUT_MS);
++      timer = setTimeout(() => giveUp(key, `no start after ${startTimeout / 1000} s`), startTimeout);
+     };
+     arm();
+     document.addEventListener("visibilitychange", arm);
+@@ -333,7 +411,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+       clearTimeout(timer);
+       document.removeEventListener("visibilitychange", arm);
+     };
+-  }, [watched, loaded, failed, loadKey, giveUp]);
++  }, [watched, loaded, failed, loadKey, giveUp, startTimeout]);
+ 
+   // With a server, unsaved HTML (type editor, Market previews) is posted once and loaded by URL:
+   // a srcdoc frame inherits the app page's Content-Security-Policy, which blocks a card's inline code.
+@@ -382,16 +460,29 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+   useEffect(() => {
+     setLoaded(false);
+     let midiUnsub: (() => void) | null = null;
++    const noteMsg = note.current;
++    let started = false;
++    let sized = false;
+     const onMessage = (e: MessageEvent) => {
+       if (e.source !== iframe.current?.contentWindow) return;
+       const msg = e.data;
+       if (!msg || msg.etude !== 1) return;
+       const p = latest.current;
++      // Until the card started: each step (later ones say nothing about loading), and its first size.
++      if (!started && ["loaded", "ready-state", "mounted", "error"].includes(msg.type)) noteMsg(msg.type === "error" ? `card error: ${String(msg.message).slice(0, 120)}` : msg.type === "ready-state" ? `ready ${!!msg.ready}` : msg.type, msg.type === "error");
++      if (!sized && msg.type === "size") {
++        sized = true;
++        noteMsg(`size ${msg.height}`);
++      }
++      if (msg.type === "mounted") started = true;
+       switch (msg.type) {
+         case "loaded":
+-          prefsFor(typeOfSrc(p.src))
++          prefsFor(typeOfSrc(p.src), noteMsg)
+             .catch(() => ({}))
+-            .then((prefs) => post({ type: "init", view: p.view, mode: p.mode ?? "answer", answer: p.answer ?? null, result: p.result ?? null, progress: p.progress ?? null, theme: theme(), screen: { height: screenHeight() }, prefs, morphFrom: p.morphFrom ?? null, mediaPending: mediaPending(), focus: p.autoFocus !== false, dock: p.dock === true }));
++            .then((prefs) => {
++              noteMsg("init sent");
++              post({ type: "init", view: p.view, mode: p.mode ?? "answer", answer: p.answer ?? null, result: p.result ?? null, progress: p.progress ?? null, theme: theme(), screen: { height: screenHeight() }, prefs, morphFrom: p.morphFrom ?? null, mediaPending: mediaPending(), focus: p.autoFocus !== false, dock: p.dock === true });
++            });
+           break;
+         case "record": {
+           const req = msg.req;
+@@ -556,9 +647,14 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+       >
+         <p className="font-semibold">Card error</p>
+         <p className="text-muted-foreground">This card didn't load ({failed}).</p>
+-        <Button type="button" variant="outline" size="sm" onClick={tryAgain}>
+-          Try again
+-        </Button>
++        <div className="flex gap-2">
++          <Button type="button" variant="outline" size="sm" onClick={tryAgain}>
++            Try again
++          </Button>
++          <Button type="button" variant="ghost" size="sm" onClick={() => void navigator.clipboard?.writeText(cardLog()).catch(() => {})}>
++            Copy load log
++          </Button>
++        </div>
+       </div>
+     );
+   }
+diff --git a/web/src/lib/sync.ts b/web/src/lib/sync.ts
+index 04783c5..ac3ec95 100644
+--- a/web/src/lib/sync.ts
++++ b/web/src/lib/sync.ts
+@@ -20,11 +20,16 @@ export function setMediaPending(p: boolean) {
+   window.dispatchEvent(new Event(MEDIA_STATE_EVENT));
+ }
+ 
++let syncs = 0;
++/** Whether an automatic sync is running now (the card frame's load log notes it). */
++export const syncing = () => syncs > 0;
++
+ /**
+  * Runs a sync if Sync is set up and unlocked here. `pendingOnly` skips it when nothing local is waiting.
+  * Returns once the collection is in step (media files follow in the background), with the status, or null offline.
+  */
+ export async function autoSync(o: { pendingOnly?: boolean } = {}): Promise<SyncSeen | null> {
++  syncs++;
+   try {
+     const r = await etudeFetch("/api/sync/auto", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
+     if (!r.ok) return null;
+@@ -33,6 +38,8 @@ export async function autoSync(o: { pendingOnly?: boolean } = {}): Promise<SyncS
+     return st;
+   } catch {
+     return null;
++  } finally {
++    syncs--;
+   }
+ }
+ 
