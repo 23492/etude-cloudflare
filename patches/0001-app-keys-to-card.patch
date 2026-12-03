@@ -1,20 +1,20 @@
 diff --git a/docs/types.md b/docs/types.md
-index ab116e2..12f91ba 100644
+index ab116e2..7229d5f 100644
 --- a/docs/types.md
 +++ b/docs/types.md
 @@ -136,6 +136,7 @@ A small `std.normalize(s)` is also in scope in card scripts. The full `std` (bel
  - Ctrl/Cmd+Enter always goes to the app (submit or reveal).
  - Escape goes to the app. Ctrl/Cmd+Z undoes the last rating in result mode or when focus is outside an answer field; inside an answer field it keeps its normal text-undo behavior. Undo also works after advancing to the next card. In answer mode a card can keep Ctrl/Cmd+Z for its own undo handler with `preventDefault()`.
  - In answer mode, Space, Enter, `u`, `=`, `-`, `!` and `@` go to the app only when the card's own handler didn't call `preventDefault()` and focus isn't in an input. In result mode, 1–4 and the same keys are forwarded the same way, for rating, undo, burying (`=` the note, `-` the card) and suspending (`!` the note, `@` the card), as in Anki.
-+- Keys pressed while the focus is in the app rather than in the card (after a click in the sidebar or on the page) normally stay with the app. A card that wants Enter and Space in that case puts `data-etude-keys` on any element (`<div class="lesson" data-etude-keys>`). In answer and result mode, when the target in the app isn't a field, button, link or dialog, the app then sends the frame `{etude: 1, type: "key", req, key, shift, alt, ctrl, meta}` (`key` is `"Enter"` or `" "`). The runtime dispatches a `keydown` with those modifiers on the card's focused element, or on `body` when nothing or a field has the focus (a half-typed answer is never submitted this way), and answers `{etude: 1, type: "key-result", req, handled}`, where `handled` says whether a handler called `preventDefault()`. Only when it didn't (or no answer comes within 200 ms) does the app act on the key as before. The event is synthetic (`isTrusted` is false), so it doesn't press a focused button or toggle a `<details>`: a handler that wants that does it itself. It isn't forwarded back to the app. Cards without `data-etude-keys` are never offered these keys.
++- Keys pressed while the focus is in the app rather than in the card (after a click in the sidebar or on the page) normally stay with the app. A card that wants Enter and Space in that case puts `data-etude-keys` on any element (`<div class="lesson" data-etude-keys>`). In answer and result mode, when the target in the app isn't a field, button, link or dialog, the app then sends the frame `{etude: 1, type: "key", req, key, shift, alt, ctrl, meta}` (`key` is `"Enter"` or `" "`). The runtime dispatches a `keydown` with those modifiers on the card's focused element, or on `body` when nothing or a field has the focus (a half-typed answer is never submitted this way), and answers `{etude: 1, type: "key-result", req, handled}`, where `handled` says whether a handler called `preventDefault()`. Only when it didn't (or no answer comes within 200 ms) does the app act on the key as before. The event is synthetic (`isTrusted` is false), so it doesn't press a focused button or toggle a `<details>`: a handler that wants that does it itself. It isn't forwarded back to the app. Cards without `data-etude-keys` are never offered these keys. In answer mode only (in result mode 1–4 rate the card), a single `1`–`9` or `a`–`i` without Ctrl, Cmd or Alt is offered the same way, as `key` `"1"` … `"i"` (`"A"` with Shift or Caps Lock), but only to a card where an element with `data-etude-keys` names that key, in either case: a multiple-choice card puts `data-etude-keys="123456789abcdefghi"` on its options. An empty `data-etude-keys` still asks for Enter and Space alone. Such a key is dispatched on the card's focused element like Enter, so a handler on `window` sees it; when the card doesn't call `preventDefault()` the app does what it did before (nothing, in answer mode). With the focus in the card the key reaches the card's own handlers directly and isn't offered again.
  - On mount, focus goes to the first usable `[autofocus]` target, otherwise the first visible, enabled typing field (input, textarea or contenteditable editor). Buttons are a fallback for cards without a typing field. Previews (the card beside its fields in Browse, the type gallery) don't take the focus.
  - The frame resizes to the card's height automatically. Don't use fixed heights or internal scrolling for the whole card.
  - The app keeps the typing field that has the focus on screen. When it gets the focus, and again when the on-screen keyboard opens, the page scrolls so the field sits as low as it shows whole, above the keyboard and the app's bars, with as much of the card above it as fits. A card that fits on the screen doesn't move. Calling `focus()` on a field is enough; the card doesn't scroll anything itself.
 diff --git a/runtime/runtime.js b/runtime/runtime.js
-index d4ea1fb..1d2c1c4 100644
+index d4ea1fb..c836cf6 100644
 --- a/runtime/runtime.js
 +++ b/runtime/runtime.js
-@@ -513,8 +513,40 @@ function isEmptyField(el) {
+@@ -513,8 +513,45 @@ function isEmptyField(el) {
    return "value" in el && !el.value;
  }
  
@@ -24,18 +24,23 @@ index d4ea1fb..1d2c1c4 100644
 +/**
 + * Enter or Space pressed while the focus is in the app, outside this frame. Only a card that asks for it (an element
 + * with `data-etude-keys`) gets it, as a keydown on its focused element (the body when that is a field, so a half-typed
-+ * answer isn't submitted); every other card leaves the key to the app as before. Returns whether the card called
++ * answer isn't submitted); every other card leaves the key to the app as before. A single 1-9 or a-i (the app offers
++ * these in answer mode only) goes only to a card where such an element names it, as `data-etude-keys="1234abcd"`
++ * (either case); an empty attribute still means Enter and Space alone. Returns whether the card called
 + * preventDefault(); if not, the app handles the key itself.
 + */
 +function offerKey(msg) {
-+  if (msg.key !== "Enter" && msg.key !== " ") return false;
-+  if (!document.querySelector("[data-etude-keys]")) return false;
++  const choice = typeof msg.key === "string" && /^[1-9a-i]$/i.test(msg.key);
++  if (msg.key !== "Enter" && msg.key !== " " && !choice) return false;
++  const asking = [...document.querySelectorAll("[data-etude-keys]")];
++  if (!asking.length) return false;
++  if (choice && !asking.some((el) => (el.getAttribute("data-etude-keys") || "").toLowerCase().includes(msg.key.toLowerCase()))) return false;
 +  const a = document.activeElement;
 +  const typing = a instanceof HTMLElement && (a.matches("input, textarea, select, [contenteditable]") || a.isContentEditable);
 +  const target = a instanceof HTMLElement && a !== document.documentElement && !typing ? a : document.body;
 +  const ev = new KeyboardEvent("keydown", {
 +    key: msg.key,
-+    code: msg.key === "Enter" ? "Enter" : "Space",
++    code: msg.key === "Enter" ? "Enter" : msg.key === " " ? "Space" : /\d/.test(msg.key) ? "Digit" + msg.key : "Key" + msg.key.toUpperCase(),
 +    shiftKey: !!msg.shift,
 +    altKey: !!msg.alt,
 +    ctrlKey: !!msg.ctrl,
@@ -55,7 +60,7 @@ index d4ea1fb..1d2c1c4 100644
      const typing = e.target instanceof HTMLElement && (e.target.matches("input, textarea, select, [contenteditable]") || e.target.isContentEditable);
      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
        e.preventDefault();
-@@ -724,6 +756,7 @@ export function boot(main, templateHtml, assets) {
+@@ -724,6 +761,7 @@ export function boot(main, templateHtml, assets) {
      } else if (msg.type === "collect") api?._collect(msg.anyway === true && !!dock?.docked);
      else if (msg.type === "result") api?._result(msg.result, { morph: msg.morph });
      else if (msg.type === "snapshot") send("snapshot", { req: msg.req, leaves: api && api.morph !== false && !motionReduced() ? serializeLeaves(morphLeaves(api.root)) : null });
@@ -119,7 +124,7 @@ index 5dbfc1f..dc2f09b 100644
            p.onLeaveFocus?.();
            break;
 diff --git a/web/src/pages/study.tsx b/web/src/pages/study.tsx
-index 3f67bc4..1927432 100644
+index 3f67bc4..9af39de 100644
 --- a/web/src/pages/study.tsx
 +++ b/web/src/pages/study.tsx
 @@ -653,6 +653,10 @@ export function StudyPage({ scope, title, startCard }: { scope: Scope; title: st
@@ -133,7 +138,7 @@ index 3f67bc4..1927432 100644
    useEffect(() => {
      const h = (e: KeyboardEvent) => {
        if (e.repeat && (["u", "U", "=", "-", "@", "!"].includes(e.key) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z"))) return;
-@@ -667,12 +671,21 @@ export function StudyPage({ scope, title, startCard }: { scope: Scope; title: st
+@@ -667,12 +671,29 @@ export function StudyPage({ scope, title, startCard }: { scope: Scope; title: st
        }
        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
          if (e.key === " ") e.preventDefault();
@@ -141,6 +146,14 @@ index 3f67bc4..1927432 100644
 +        // keys (data-etude-keys, runtime.js offerKey); the app acts on it only when the card didn't use it.
 +        const live = flip?.side === "back" ? backFrame.current : frame.current;
 +        if ((e.key === "Enter" || e.key === " ") && !chatting && !flipping && (phase === "answer" || phase === "result") && live
++          && !t?.closest("select, button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=option], dialog, [role=dialog], [role=alertdialog]")) {
++          const k = { key: e.key, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey };
++          void live.key(k).then((handled) => { if (!handled) onKeyRef.current(k.key); });
++          return;
++        }
++        // A single 1-9 or a-i in answer mode (a multiple-choice card picks an option with it) goes the same way, to a
++        // card whose data-etude-keys names it. Not in result mode: there 1-4 rate the card.
++        if (/^[1-9a-i]$/i.test(e.key) && !e.repeat && !chatting && !flipping && phase === "answer" && live
 +          && !t?.closest("select, button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=option], dialog, [role=dialog], [role=alertdialog]")) {
 +          const k = { key: e.key, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey };
 +          void live.key(k).then((handled) => { if (!handled) onKeyRef.current(k.key); });
