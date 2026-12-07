@@ -1,0 +1,145 @@
+diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
+index a9cceb0..f82b8eb 100644
+--- a/web/src/components/card-frame.tsx
++++ b/web/src/components/card-frame.tsx
+@@ -324,7 +324,21 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+     if (type) forgetTypePrefs(type);
+     setTries({ key: props.frameKey, n: run.n + 1, from: run.n + 1, failed: null });
+   };
+-  const onField = useFieldOnScreen(iframe, loadKey);
++  // With no server (the core runs in this tab), a served frame can't be loaded by URL: fetch its
++  // HTML from the core and show it as srcdoc. The frame then asks for media over postMessage. (A
++  // sandboxed frame loaded by URL wouldn't work offline: the service worker doesn't serve it.)
++  const local = isLocal() && !props.html && !!props.src;
++  // The HTML is kept with the load (and src) it was fetched for, and the frame is put up only once this load's HTML is
++  // here, with that HTML as its srcdoc from the start: one navigation per frame. A frame put up empty (or with the
++  // previous load's HTML) and given its HTML a few milliseconds later navigates two or three times in a row, and with
++  // the sandboxed frame in a process of its own (desktop Chrome, Brave) such a run of srcdoc navigations can end on the
++  // empty document: the frame then never says "loaded", or a document that is being replaced answers the init and
++  // measures 0. See patches/0004 in etude-cloudflare.
++  const docKey = `${loadKey} ${props.src}`;
++  const [localHtml, setLocalHtml] = useState<{ key: string; html: string } | null>(null);
++  const html = local && localHtml?.key === docKey ? localHtml.html : null;
++  const waitingForHtml = local && html === null;
++  const onField = useFieldOnScreen(iframe, waitingForHtml ? `${loadKey}:waiting` : loadKey);
+ 
+   const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
+     iframe.current?.contentWindow?.postMessage({ etude: 1, ...msg }, "*", transfer);
+@@ -362,11 +376,6 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+     };
+   }, [loaded, props.fitScreen, props.fitMargin, post, screenHeight]);
+ 
+-  // With no server (the core runs in this tab), a served frame can't be loaded by URL: fetch its
+-  // HTML from the core and show it as srcdoc. The frame then asks for media over postMessage. (A
+-  // sandboxed frame loaded by URL wouldn't work offline: the service worker doesn't serve it.)
+-  const local = isLocal() && !props.html && !!props.src;
+-  const [localHtml, setLocalHtml] = useState<string | null>(null);
+   // Declared before the effects that note steps, so it runs first.
+   useEffect(() => {
+     if (!watched || failed) return;
+@@ -380,8 +389,8 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+     if (!local) return;
+     let live = true;
+     const key = loadKey;
++    const doc = docKey;
+     const noteHtml = note.current;
+-    setLocalHtml(null);
+     noteHtml("html asked");
+     etudeFetch(props.src!)
+       .then((r) => {
+@@ -390,12 +399,12 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+         if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
+         return r.text();
+       })
+-      .then((html) => live && setLocalHtml(html))
++      .then((text) => live && setLocalHtml({ key: doc, html: text }))
+       .catch((e) => live && giveUp(key, String(e?.message ?? e)));
+     return () => {
+       live = false;
+     };
+-  }, [local, props.src, loadKey, giveUp]);
++  }, [local, props.src, loadKey, docKey, giveUp]);
+ 
+   // The watchdog: no "mounted" in time, load the frame again (or give up, see giveUp).
+   useEffect(() => {
+@@ -465,6 +474,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+     const noteMsg = note.current;
+     let started = false;
+     let sized = false;
++    // The last height the card reported, and whether it said "mounted" while that was 0 (see "mounted").
++    let lastSize = -1;
++    let mountedAtZero = false;
+     const onMessage = (e: MessageEvent) => {
+       if (e.source !== iframe.current?.contentWindow) return;
+       const msg = e.data;
+@@ -476,7 +488,16 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+         sized = true;
+         noteMsg(`size ${msg.height}`);
+       }
+-      if (msg.type === "mounted") started = true;
++      const start = () => {
++        started = true;
++        setLoaded(true);
++        p.onMounted?.();
++        if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false) {
++          // The card's field is placed on screen by onField, not by the frame scrolling into view.
++          iframe.current?.focus({ preventScroll: true });
++          post({ type: "focus" });
++        }
++      };
+       switch (msg.type) {
+         case "loaded":
+           prefsFor(typeOfSrc(p.src), noteMsg)
+@@ -512,19 +533,27 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+           break;
+         }
+         case "mounted":
+-          setLoaded(true);
+-          p.onMounted?.();
+-          if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false) {
+-            // The card's field is placed on screen by onField, not by the frame scrolling into view.
+-            iframe.current?.focus({ preventScroll: true });
+-            post({ type: "focus" });
++          // A served card that is 0 high when it says it is mounted shows nothing: it counts as started only once it
++          // reports a height (a card whose images or fonts come in a moment later does), so until then the watchdog
++          // keeps going and loads it again, and in the end shows "Card error", instead of leaving an empty card.
++          if (lastSize === 0 && !!p.src && p.html === undefined && p.mode !== "preview") {
++            if (!mountedAtZero) noteMsg("mounted at size 0: not started until it has a height");
++            mountedAtZero = true;
++            break;
+           }
++          start();
+           break;
+         case "size":
+           if (typeof msg.height === "number") {
+             const h = Math.max(p.minHeight ?? 60, Math.min(msg.height + FRAME_SLACK, 6000));
+             setHeight(h);
+             p.onSize?.(h);
++            lastSize = msg.height;
++            if (mountedAtZero && !started && msg.height > 0) {
++              mountedAtZero = false;
++              noteMsg(`size ${msg.height}, started`);
++              start();
++            }
+           }
+           break;
+         case "morph":
+@@ -670,6 +699,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+     );
+   }
+ 
++  // Until this load's HTML is here, a placeholder of the same size instead of an empty frame (see docKey).
++  if (waitingForHtml) return <div aria-hidden className={cn("block w-full", props.className)} style={{ height }} />;
++
+   return (
+     <iframe
+       key={loadKey}
+@@ -677,7 +709,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+       title={translate("study.frame.title")}
+       sandbox="allow-scripts"
+       src={served ? (docUrl ?? undefined) : props.html !== undefined || local ? undefined : props.src}
+-      srcDoc={served ? undefined : localDoc(props.html ?? (local ? (localHtml ?? "") : undefined))}
++      srcDoc={served ? undefined : localDoc(props.html ?? (local ? (html ?? "") : undefined))}
+       // No opacity fade: on macOS WebKit the faded-in card frame could stop painting.
+       className={cn("block w-full border-0 bg-transparent", props.className)}
+       style={{ height, colorScheme: scheme }}
