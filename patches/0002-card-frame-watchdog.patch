@@ -1,5 +1,5 @@
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index dc2f09b..892a474 100644
+index 22d2984..2e9aaad 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
 @@ -2,6 +2,7 @@
@@ -9,8 +9,8 @@ index dc2f09b..892a474 100644
 +import { Button } from "@/components/ui/button";
  import { api, type Grade } from "@/lib/api";
  import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
- import { etudeFetch, isLocal } from "@/lib/transport";
-@@ -129,12 +130,32 @@ const typeOfSrc = (src?: string) => {
+ import { cardStrings, I18N_EVENT, t, useI18n } from "@/lib/i18n";
+@@ -130,12 +131,32 @@ const typeOfSrc = (src?: string) => {
  export function forgetTypePrefs(type: string) {
    prefCache.delete(type);
  }
@@ -44,7 +44,7 @@ index dc2f09b..892a474 100644
  // The serverless builds' page runs only scripts carrying its nonce (src/browser/csp-boot.js), and a
  // srcdoc frame inherits that policy: the frame's scripts get the nonce where the worker left this
  // placeholder (src/browser/frame-local.ts, FRAME_NONCE).
-@@ -198,7 +219,44 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -200,7 +221,44 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
    const [loaded, setLoaded] = useState(false);
    const latest = useRef(props);
    latest.current = props;
@@ -90,7 +90,7 @@ index dc2f09b..892a474 100644
  
    const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
      iframe.current?.contentWindow?.postMessage({ etude: 1, ...msg }, "*", transfer);
-@@ -244,15 +302,38 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -246,15 +304,38 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
    useEffect(() => {
      if (!local) return;
      let live = true;
@@ -132,7 +132,7 @@ index dc2f09b..892a474 100644
  
    // With a server, unsaved HTML (type editor, Market previews) is posted once and loaded by URL:
    // a srcdoc frame inherits the app page's Content-Security-Policy, which blocks a card's inline code.
-@@ -442,7 +523,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -447,7 +528,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
        midiUnsub = null;
        window.removeEventListener("message", onMessage);
      };
@@ -141,7 +141,7 @@ index dc2f09b..892a474 100644
  
    const localDoc = (html: string | undefined) => (html !== undefined && isLocal() ? withPageNonce(html) : html);
  
-@@ -466,9 +547,25 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -479,9 +560,25 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      };
    }, [post]);
  
@@ -166,5 +166,5 @@ index dc2f09b..892a474 100644
 -      key={props.frameKey}
 +      key={loadKey}
        ref={iframe}
-       title="card"
+       title={translate("study.frame.title")}
        sandbox="allow-scripts"
