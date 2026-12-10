@@ -1,5 +1,5 @@
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index 44a3801..78558f0 100644
+index 50ddde2..fbfb9e2 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
 @@ -8,7 +8,7 @@ import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
@@ -11,7 +11,7 @@ index 44a3801..78558f0 100644
  import { useFieldOnScreen } from "@/lib/field-on-screen";
  import { connectMidi, subscribeMidi } from "@/lib/midi";
  import { trackEvent } from "@/lib/telemetry";
-@@ -137,9 +137,10 @@ export function forgetTypePrefs(type: string) {
+@@ -152,9 +152,10 @@ export function forgetTypePrefs(type: string) {
    prefCache.delete(type);
  }
  // How long a card waits for its type's preferences before it starts without them. A request that hangs (the core
@@ -25,7 +25,7 @@ index 44a3801..78558f0 100644
    if (!type) return Promise.resolve({});
    if (!prefCache.has(type)) prefCache.set(type, api.typePrefs(type).catch(() => ({})));
    const cached = prefCache.get(type)!;
-@@ -147,20 +148,77 @@ function prefsFor(type: string | null): Promise<Record<string, unknown>> {
+@@ -162,20 +163,77 @@ function prefsFor(type: string | null): Promise<Record<string, unknown>> {
      const timer = setTimeout(() => {
        // Ask again for the next card instead of waiting on the same request.
        if (prefCache.get(type) === cached) prefCache.delete(type);
@@ -108,7 +108,7 @@ index 44a3801..78558f0 100644
  
  // The serverless builds' page runs only scripts carrying its nonce (src/browser/csp-boot.js), and a
  // srcdoc frame inherits that policy: the frame's scripts get the nonce where the worker left this
-@@ -235,24 +293,32 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -266,24 +324,32 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
    const loadKey = run.n ? `${props.frameKey}#${run.n}` : props.frameKey;
    const tryKey = useRef(loadKey);
    tryKey.current = loadKey;
@@ -142,7 +142,7 @@ index 44a3801..78558f0 100644
    useEffect(() => {
      if (!failed) return;
      latest.current.onReady?.(false);
-@@ -306,13 +372,25 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -337,13 +403,25 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
    // sandboxed frame loaded by URL wouldn't work offline: the service worker doesn't serve it.)
    const local = isLocal() && !props.html && !!props.src;
    const [localHtml, setLocalHtml] = useState<string | null>(null);
@@ -168,7 +168,7 @@ index 44a3801..78558f0 100644
          // An error page isn't the card: shown as the frame, it would never start.
          if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
          return r.text();
-@@ -332,7 +410,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -363,7 +441,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      const arm = () => {
        clearTimeout(timer);
        if (document.visibilityState === "hidden") return;
@@ -177,7 +177,7 @@ index 44a3801..78558f0 100644
      };
      arm();
      document.addEventListener("visibilitychange", arm);
-@@ -340,7 +418,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -371,7 +449,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
        clearTimeout(timer);
        document.removeEventListener("visibilitychange", arm);
      };
@@ -186,7 +186,7 @@ index 44a3801..78558f0 100644
  
    // With a server, unsaved HTML (type editor, Market previews) is posted once and loaded by URL:
    // a srcdoc frame inherits the app page's Content-Security-Policy, which blocks a card's inline code.
-@@ -390,17 +468,28 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -423,17 +501,28 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      setLoaded(false);
      let midiUnsub: (() => void) | null = null;
      let deckEventsSent = 0;
@@ -216,7 +216,7 @@ index 44a3801..78558f0 100644
                post({ type: "init", view: p.view, mode: p.mode ?? "answer", answer: p.answer ?? null, result: p.result ?? null, progress: p.progress ?? null, theme: theme(), locale: i18n.locale, strings: i18n.strings, stringLocales: i18n.stringLocales, screen: { height: screenHeight() }, prefs, morphFrom: p.morphFrom ?? null, mediaPending: mediaPending(), focus: p.autoFocus !== false, dock: p.dock === true });
              });
            break;
-@@ -587,9 +676,14 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -626,9 +715,14 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
        >
          <p className="font-semibold">Card error</p>
          <p className="text-muted-foreground">This card didn't load ({failed}).</p>

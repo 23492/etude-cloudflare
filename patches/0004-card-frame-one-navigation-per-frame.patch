@@ -1,8 +1,8 @@
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index a9cceb0..f82b8eb 100644
+index fbfb9e2..be1b077 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
-@@ -324,7 +324,21 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -360,7 +360,21 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      if (type) forgetTypePrefs(type);
      setTries({ key: props.frameKey, n: run.n + 1, from: run.n + 1, failed: null });
    };
@@ -25,7 +25,7 @@ index a9cceb0..f82b8eb 100644
  
    const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
      iframe.current?.contentWindow?.postMessage({ etude: 1, ...msg }, "*", transfer);
-@@ -362,11 +376,6 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -398,11 +412,6 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      };
    }, [loaded, props.fitScreen, props.fitMargin, post, screenHeight]);
  
@@ -37,7 +37,7 @@ index a9cceb0..f82b8eb 100644
    // Declared before the effects that note steps, so it runs first.
    useEffect(() => {
      if (!watched || failed) return;
-@@ -380,8 +389,8 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -416,8 +425,8 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      if (!local) return;
      let live = true;
      const key = loadKey;
@@ -47,7 +47,7 @@ index a9cceb0..f82b8eb 100644
      noteHtml("html asked");
      etudeFetch(props.src!)
        .then((r) => {
-@@ -390,12 +399,12 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -426,12 +435,12 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
          if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
          return r.text();
        })
@@ -62,7 +62,7 @@ index a9cceb0..f82b8eb 100644
  
    // The watchdog: no "mounted" in time, load the frame again (or give up, see giveUp).
    useEffect(() => {
-@@ -465,6 +474,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -504,6 +513,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      const noteMsg = note.current;
      let started = false;
      let sized = false;
@@ -72,7 +72,7 @@ index a9cceb0..f82b8eb 100644
      const onMessage = (e: MessageEvent) => {
        if (e.source !== iframe.current?.contentWindow) return;
        const msg = e.data;
-@@ -476,7 +488,16 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -515,7 +527,16 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
          sized = true;
          noteMsg(`size ${msg.height}`);
        }
@@ -90,7 +90,7 @@ index a9cceb0..f82b8eb 100644
        switch (msg.type) {
          case "loaded":
            prefsFor(typeOfSrc(p.src), noteMsg)
-@@ -512,19 +533,27 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -551,13 +572,15 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
            break;
          }
          case "mounted":
@@ -110,8 +110,9 @@ index a9cceb0..f82b8eb 100644
            }
 +          start();
            break;
-         case "size":
-           if (typeof msg.height === "number") {
+         case "audio-srcs":
+           if (Array.isArray(msg.srcs)) p.onAudioSrcs?.(msg.srcs.filter((s: unknown): s is string => typeof s === "string"));
+@@ -567,6 +590,12 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
              const h = Math.max(p.minHeight ?? 60, Math.min(msg.height + FRAME_SLACK, 6000));
              setHeight(h);
              p.onSize?.(h);
@@ -124,7 +125,7 @@ index a9cceb0..f82b8eb 100644
            }
            break;
          case "morph":
-@@ -670,6 +699,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -727,6 +756,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      );
    }
  
@@ -134,7 +135,7 @@ index a9cceb0..f82b8eb 100644
    return (
      <iframe
        key={loadKey}
-@@ -677,7 +709,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -734,7 +766,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
        title={translate("study.frame.title")}
        sandbox="allow-scripts"
        src={served ? (docUrl ?? undefined) : props.html !== undefined || local ? undefined : props.src}

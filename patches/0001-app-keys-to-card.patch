@@ -1,8 +1,8 @@
 diff --git a/docs/types.md b/docs/types.md
-index ab116e2..7229d5f 100644
+index 8f30404..dd515dc 100644
 --- a/docs/types.md
 +++ b/docs/types.md
-@@ -136,6 +136,7 @@ A small `std.normalize(s)` is also in scope in card scripts. The full `std` (bel
+@@ -137,6 +137,7 @@ A small `std.normalize(s)` is also in scope in card scripts. The full `std` (bel
  - Ctrl/Cmd+Enter always goes to the app (submit or reveal).
  - Escape goes to the app. Ctrl/Cmd+Z undoes the last rating in result mode or when focus is outside an answer field; inside an answer field it keeps its normal text-undo behavior. Undo also works after advancing to the next card. In answer mode a card can keep Ctrl/Cmd+Z for its own undo handler with `preventDefault()`.
  - In answer mode, Space, Enter, `u`, `=`, `-`, `!` and `@` go to the app only when the card's own handler didn't call `preventDefault()` and focus isn't in an input. In result mode, 1–4 and the same keys are forwarded the same way, for rating, undo, burying (`=` the note, `-` the card) and suspending (`!` the note, `@` the card), as in Anki.
@@ -11,10 +11,10 @@ index ab116e2..7229d5f 100644
  - The frame resizes to the card's height automatically. Don't use fixed heights or internal scrolling for the whole card.
  - The app keeps the typing field that has the focus on screen. When it gets the focus, and again when the on-screen keyboard opens, the page scrolls so the field sits as low as it shows whole, above the keyboard and the app's bars, with as much of the card above it as fits. A card that fits on the screen doesn't move. Calling `focus()` on a field is enough; the card doesn't scroll anything itself.
 diff --git a/runtime/runtime.js b/runtime/runtime.js
-index 889c9ec..6183396 100644
+index 7684b84..e472791 100644
 --- a/runtime/runtime.js
 +++ b/runtime/runtime.js
-@@ -561,8 +561,45 @@ function isEmptyField(el) {
+@@ -570,8 +570,45 @@ function isEmptyField(el) {
    return "value" in el && !el.value;
  }
  
@@ -60,7 +60,7 @@ index 889c9ec..6183396 100644
      const typing = e.target instanceof HTMLElement && (e.target.matches("input, textarea, select, [contenteditable]") || e.target.isContentEditable);
      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
        e.preventDefault();
-@@ -779,6 +816,7 @@ export function boot(main, templateHtml, assets) {
+@@ -864,6 +901,7 @@ export function boot(main, templateHtml, assets) {
      } else if (msg.type === "collect") api?._collect(msg.anyway === true && !!dock?.docked);
      else if (msg.type === "result") api?._result(msg.result, { morph: msg.morph });
      else if (msg.type === "snapshot") send("snapshot", { req: msg.req, leaves: api && api.morph !== false && !motionReduced() ? serializeLeaves(morphLeaves(api.root)) : null });
@@ -69,13 +69,13 @@ index 889c9ec..6183396 100644
      else if (msg.type === "locale") api?._locale(msg.locale, msg.strings, msg.stringLocales);
      else if (msg.type === "screen") api?._screen(msg.height);
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index 9f13f01..22d2984 100644
+index 3f2e526..a4ccbb3 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
-@@ -38,6 +38,18 @@ export interface CardFrameHandle {
-   stage(height: number | null): void;
-   /** The iframe itself, to measure where the card sits. */
-   frameElement(): HTMLIFrameElement | null;
+@@ -43,6 +43,18 @@ export interface CardFrameHandle {
+   playAudio(opts?: { scope?: "all" | "answer"; skipSrcs?: string[] }): void;
+   /** Stop any playing audio inside the card frame. */
+   stopAudio(): void;
 +  /** Offers a key pressed while the focus is in the app to a card that asked for such keys (`data-etude-keys`).
 +   * Resolves true when the card called `preventDefault()` on it; false otherwise, or when it doesn't answer. */
 +  key(key: AppKey): Promise<boolean>;
@@ -90,8 +90,8 @@ index 9f13f01..22d2984 100644
 +  meta: boolean;
  }
  
- /** The card's one text field, as the app shows it instead at the bottom of a phone screen (runtime/dock.js). */
-@@ -184,6 +196,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+ export interface CardPrompt {
+@@ -220,6 +232,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
    const iframe = useRef<HTMLIFrameElement>(null);
    const [height, setHeight] = useState(props.initialHeight ?? props.minHeight ?? 120);
    const snaps = useRef(new Map<number, (leaves: unknown[] | null) => void>());
@@ -99,10 +99,10 @@ index 9f13f01..22d2984 100644
    const [loaded, setLoaded] = useState(false);
    const latest = useRef(props);
    latest.current = props;
-@@ -278,6 +291,13 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
-     // The card's content is the frame's height less the 4px the frame adds to it (see "size").
-     stage: (height) => post({ type: "dock-stage", height: height === null ? null : Math.max(0, height - 4) }),
+@@ -316,6 +329,13 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
      frameElement: () => iframe.current,
+     playAudio: (opts) => post({ type: "audio", action: "play", ...(opts?.scope ? { scope: opts.scope } : {}), ...(opts?.skipSrcs ? { skipSrcs: opts.skipSrcs } : {}) }),
+     stopAudio: () => post({ type: "audio", action: "stop" }),
 +    key: (k) => new Promise((resolve) => {
 +      const req = Math.random();
 +      const done = (handled: boolean) => { keys.current.delete(req); resolve(handled); };
@@ -113,7 +113,7 @@ index 9f13f01..22d2984 100644
    }), [post]);
  
    useEffect(() => {
-@@ -358,6 +378,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -403,6 +423,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
          case "key":
            p.onKey?.(String(msg.key));
            break;
@@ -124,12 +124,12 @@ index 9f13f01..22d2984 100644
            p.onLeaveFocus?.();
            break;
 diff --git a/web/src/pages/study.tsx b/web/src/pages/study.tsx
-index c0d0b9c..9abaae6 100644
+index 25fadf8..735f54d 100644
 --- a/web/src/pages/study.tsx
 +++ b/web/src/pages/study.tsx
-@@ -680,6 +680,10 @@ export function StudyPage({ scope, title, startCard }: { scope: Scope; title: st
+@@ -881,6 +881,10 @@ export function StudyPage({ scope, title, startCard }: { scope: Scope; title: st
      }
-   }, [phase, card, reveal, rate, result, undo, setAside, again, chatting, backToRating, flipping, leaveFocus]);
+   }, [phase, card, reveal, rate, result, undo, setAside, again, chatting, backToRating, flipping, leaveFocus, flip, currentKey, studyPrefs.spaceAnswersCard]);
  
 +  // The latest onKey, for a key the card handed back after a round trip (see offerKey below).
 +  const onKeyRef = useRef(onKey);
@@ -137,8 +137,8 @@ index c0d0b9c..9abaae6 100644
 +
    useEffect(() => {
      const h = (e: KeyboardEvent) => {
-       if (e.repeat && (["u", "U", "=", "-", "@", "!"].includes(e.key) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z"))) return;
-@@ -694,12 +698,29 @@ export function StudyPage({ scope, title, startCard }: { scope: Scope; title: st
+       if (e.repeat && (["u", "U", "r", "R", "=", "-", "@", "!"].includes(e.key) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z"))) return;
+@@ -895,12 +899,29 @@ export function StudyPage({ scope, title, startCard }: { scope: Scope; title: st
        }
        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
          if (e.key === " ") e.preventDefault();
@@ -168,4 +168,4 @@ index c0d0b9c..9abaae6 100644
 +  }, [onKey, focused, leaveFocus, chatting, backToRating, flip, flipping, phase]);
  
    const suggested = result?.grade.suggested ?? null;
-   const total = counts ? counts.new + counts.learning + counts.review : 0;
+   const remaining = studyRemainingCounts(counts);
