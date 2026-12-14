@@ -137,11 +137,13 @@
     } catch (e) { el.style.visibility = "visible"; }
   }
   // The place is decided when the notice shows (and three more times right after, while the screen still renders), and
-  // again only when the route, the viewport or an open dialog changes. Not on scrolling or other content changes, so it
-  // doesn't jump while someone reads, and the scan doesn't run all the time.
-  var placing = 0, placed = null, seen = "", settle = 0;
+  // again only when the route, the viewport, an open dialog or the number of buttons changes (the study screen swaps
+  // "Show answer" for the rating buttons without changing the route). Not on scrolling or other content changes, so it
+  // doesn't jump while someone reads, and the scan doesn't run all the time. After a change it settles three more ticks,
+  // since new controls slide in.
+  var placing = 0, placed = null, seen = "", settle = 0, buttons = document.getElementsByTagName("button");
   function placeKey() {
-    return location.pathname + location.search + "|" + innerWidth + "x" + innerHeight + "|" + !!document.querySelector("[role=dialog]");
+    return location.pathname + location.search + "|" + innerWidth + "x" + innerHeight + "|" + !!document.querySelector("[role=dialog]") + "|" + buttons.length;
   }
   function keepPlaced(el) {
     placed = el; seen = placeKey(); settle = 3;
@@ -150,7 +152,7 @@
     placing = setInterval(function () {
       if (!placed || !placed.isConnected) { clearInterval(placing); placing = 0; placed = null; return; }
       var k = placeKey();
-      if (k !== seen || settle-- > 0) { seen = k; place(placed); }
+      if (k !== seen) { seen = k; settle = 3; place(placed); } else if (settle-- > 0) place(placed);
     }, 300);
   }
 
