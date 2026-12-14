@@ -3,6 +3,9 @@ name: build-test-deploy
 # Push / manual run: test and deploy the Etude version pinned in etude.ref.
 # Daily schedule: if Etude published a newer release, test it against the sync worker.
 #   green -> bump etude.ref and deploy;  red -> keep the current version and open an issue.
+#   When only our patches no longer apply, the patches job first rebases them with a 3-way merge; if that works it
+#   pushes them on a branch etude-update/<tag>, opens a pull request (or puts a link to open one in the issue) and runs
+#   this workflow on that branch. The dsh-etude job checks the same release for dsh-etude (its own issue).
 
 on:
   push:
@@ -19,6 +22,8 @@ on:
 permissions:
   contents: write
   issues: write
+  pull-requests: write
+  actions: write
 
 concurrency:
   group: etude-${{ github.ref }}
@@ -49,6 +54,79 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "changed=$([ "$ref" != "$pinned" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "pinned=$pinned candidate=$ref"
+
+  patches:
+    needs: resolve
+    if: github.event_name != 'schedule' || needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+      rebase: ${{ steps.rebase.outputs.report }}
+      update: ${{ steps.update.outputs.link }}
+    env:
+      ETUDE_REF: ${{ needs.resolve.outputs.ref }}
+      PINNED: ${{ needs.resolve.outputs.pinned }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Etude (full history, for the rebase)
+        run: git clone -q https://github.com/Zibhelina/etude.git etude
+      - name: Self-test of the patch tooling (on etude.ref; a moved line is rebased, a real conflict is reported)
+        run: bash scripts/test-patch-tooling.sh etude
+      - name: Check overlay, patches and patch targets on the candidate (all problems, not only the first)
+        id: check
+        run: |
+          git -C etude checkout -q -f "$ETUDE_REF"
+          set +e
+          PATCH_REPORT="$RUNNER_TEMP/patch-report" bash scripts/patch-etude.sh etude https://etude.example.com
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          { echo "report<<CF_EOF"; cat "$RUNNER_TEMP/patch-report"; echo "CF_EOF"; } >> "$GITHUB_OUTPUT"
+          git -C etude checkout -q -f "$ETUDE_REF"; git -C etude clean -qfd
+      - name: Patches don't apply to a new release - try a 3-way rebase
+        id: rebase
+        if: steps.check.outputs.rc != '0' && env.ETUDE_REF != env.PINNED
+        run: |
+          set +e
+          REBASE_REPORT="$RUNNER_TEMP/rebase-report" bash scripts/rebase-patches.sh etude "$PINNED" "$ETUDE_REF"
+          rc=$?
+          if [ $rc -eq 0 ]; then
+            # Rebased: the patches in patches/ now apply; the rest of the check (overlay, sync URL) must pass too.
+            git -C etude checkout -q -f "$ETUDE_REF"; git -C etude clean -qfd
+            bash scripts/patch-etude.sh etude https://etude.example.com > "$RUNNER_TEMP/after" 2>&1 || { rc=3; cat "$RUNNER_TEMP/after" >> "$RUNNER_TEMP/rebase-report"; }
+          fi
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          { echo "report<<CF_EOF"; cat "$RUNNER_TEMP/rebase-report"; echo "CF_EOF"; } >> "$GITHUB_OUTPUT"
+      - name: Rebased cleanly - push the patches on a branch, open a pull request, run CI on it
+        id: update
+        if: steps.rebase.outputs.rc == '0' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="etude-update/$ETUDE_REF"
+          echo "$ETUDE_REF" > etude.ref
+          git config user.name "github-actions[bot]"
+          git config user.email "41898309+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "$branch"
+          git add patches etude.ref
+          git commit -qm "Etude $ETUDE_REF: patches rebased automatically (3-way, no conflicts)"
+          git push -qf origin "HEAD:refs/heads/$branch"
+          title="Etude $ETUDE_REF: patches rebased automatically"
+          body="The daily check found Etude $ETUDE_REF. Our patches no longer applied to it, but a 3-way rebase from $PINNED went through without conflicts. CI runs on this branch (workflow_dispatch, as a pull request opened by the workflow doesn't start one); merge when it is green. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          link=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$branch" --state open --json url --jq '.[0].url')
+          [ -n "$link" ] || link=$(gh pr create -R "$GITHUB_REPOSITORY" --head "$branch" --base main --title "$title" --body "$body" 2>"$RUNNER_TEMP/pr-error") || {
+            echo "::warning::could not open the pull request ($(cat "$RUNNER_TEMP/pr-error")); the issue links to the branch instead"
+            link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1 (open the pull request there; to let this workflow open it itself, allow GitHub Actions to create pull requests in Settings, Actions, General)"
+          }
+          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$branch" || echo "::warning::could not start CI on $branch"
+          echo "link=$link" >> "$GITHUB_OUTPUT"
+      - name: Fail when the patches don't apply as they are (no build, no bump, no deploy)
+        if: steps.check.outputs.rc != '0'
+        env:
+          REPORT: ${{ steps.check.outputs.report }}
+        run: |
+          echo "::error::patch-etude.sh found problems with Etude $ETUDE_REF:"
+          printf '%s\n' "$REPORT"
+          exit 1
 
   test:
     needs: resolve
@@ -114,7 +192,7 @@ jobs:
         run: tail -n 200 /tmp/wrangler.log /tmp/proxy.log /tmp/wrangler-access.log /tmp/fake-access.log || true
 
   build-app:
-    needs: resolve
+    needs: [resolve, patches]
     if: github.event_name != 'schedule' || needs.resolve.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -132,6 +210,16 @@ jobs:
           bash scripts/patch-etude.sh etude "$SYNC_URL"
           cd etude
           npm ci --no-audit --no-fund
+          # Type check: our overlay modules (web/src/etude-cf) and the Etude files our patches hook into must be clean;
+          # other errors are Etude's own and only shown. (vite build strips types without checking them.)
+          ours="web/src/etude-cf/|$(grep -h '^+++ b/web/' ../patches/*.patch | sed 's#^+++ b/##' | sort -u | paste -sd '|' -)"
+          # Our modules must be in the program (a check that never saw them would pass on nothing).
+          seen=$(npx tsc -p web/tsconfig.json --listFilesOnly | grep -c '/web/src/etude-cf/') || true
+          [ "$seen" -ge 3 ] || { echo "::error::the type check doesn't see web/src/etude-cf ($seen files)"; exit 1; }
+          set +e; npx tsc --noEmit -p web/tsconfig.json > /tmp/tsc.log 2>&1; rc=$?; set -e
+          if [ $rc -ne 0 ] && ! grep -q 'error TS' /tmp/tsc.log; then cat /tmp/tsc.log; echo "::error::tsc failed without type errors"; exit 1; fi
+          if grep -E "^($ours)" /tmp/tsc.log; then echo "::error::type errors in our modules or the files our patches change"; exit 1; fi
+          echo "type check (tsc exit $rc, $seen overlay files): no errors in ${ours//|/, } ($(grep -c 'error TS' /tmp/tsc.log) elsewhere)"
           VITE_APP_BASE=/app ETUDE_BROWSER_OUT="$GITHUB_WORKSPACE/sync-worker/public/app" npm run build:browser
           rm -f "$GITHUB_WORKSPACE/sync-worker/public/app/harness.html"
           echo "files: $(find "$GITHUB_WORKSPACE/sync-worker/public" -type f | wc -l)"
@@ -143,8 +231,31 @@ jobs:
           path: sync-worker/public
           retention-days: 7
 
+  dsh-etude:
+    # Can dsh-etude (the agent tool) move to this Etude release? ensureRuntime on the tag, an import scan of the CLI and
+    # the new commands against its policy (scripts/dsh-etude-check.mjs). Not needed for the deploy; its own issue.
+    needs: resolve
+    if: github.event_name != 'schedule' || needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - id: check
+        run: |
+          git clone -q --depth 1 https://github.com/23492/dsh-etude.git "$RUNNER_TEMP/dsh-etude"
+          set +e
+          node scripts/dsh-etude-check.mjs "$RUNNER_TEMP/dsh-etude" "${{ needs.resolve.outputs.ref }}" "$RUNNER_TEMP/dsh-report.md"
+          rc=$?
+          cat "$RUNNER_TEMP/dsh-report.md" >> "$GITHUB_STEP_SUMMARY"
+          { echo "report<<CF_EOF"; cat "$RUNNER_TEMP/dsh-report.md"; echo "CF_EOF"; } >> "$GITHUB_OUTPUT"
+          exit $rc
+
   bump:
-    needs: [resolve, test, build-app]
+    needs: [resolve, patches, test, build-app]
     if: github.event_name == 'schedule' && needs.resolve.outputs.changed == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -205,7 +316,7 @@ jobs:
           npx wrangler deploy --config wrangler.deploy.jsonc
 
   report-failure:
-    needs: [resolve, test, build-app]
+    needs: [resolve, patches, test, build-app]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
@@ -213,7 +324,42 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ needs.resolve.outputs.ref }}
+          PINNED: ${{ needs.resolve.outputs.pinned }}
+          PATCHES: ${{ needs.patches.result }}
+          PATCH_REPORT: ${{ needs.patches.outputs.report }}
+          REBASE: ${{ needs.patches.outputs.rebase }}
+          UPDATE: ${{ needs.patches.outputs.update }}
         run: |
           title="Etude $REF does not pass the sync tests"
           if gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then exit 0; fi
-          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The daily update check found Etude $REF, but it failed the tests, or one of patches/*.patch no longer applies to it. The deployed version stays at ${{ needs.resolve.outputs.pinned }}. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "The daily update check found Etude $REF, but it failed the tests, or our app changes no longer apply to it. The deployed version stays at $PINNED. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "Jobs: patches $PATCHES, test ${{ needs.test.result }}, build-app ${{ needs.build-app.result }}."
+            if [ -n "$PATCH_REPORT" ]; then
+              echo; echo "### Patch check (all problems)"; echo; printf '%s\n' "$PATCH_REPORT" | sed 's/^/- /'
+            fi
+            if [ -n "$REBASE" ]; then
+              echo; echo "### 3-way rebase from $PINNED"; echo; printf '%s\n' "$REBASE" | sed 's/^/- /'
+            fi
+            if [ -n "$UPDATE" ]; then
+              echo; echo "Rebased patches for review: $UPDATE"
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+
+  report-dsh-etude:
+    needs: [resolve, dsh-etude]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open an issue for dsh-etude (once per Etude release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ needs.resolve.outputs.ref }}
+          REPORT: ${{ needs.dsh-etude.outputs.report }}
+        run: |
+          title="dsh-etude needs work for Etude $REF"
+          if gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then exit 0; fi
+          printf '%s\n\nRun: %s\n' "${REPORT:-The dsh-etude check failed before it wrote a report.}" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/body.md"
+          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"

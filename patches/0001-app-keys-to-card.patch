@@ -1,67 +1,24 @@
-diff --git a/docs/types.md b/docs/types.md
-index a177190..e535ebb 100644
---- a/docs/types.md
-+++ b/docs/types.md
-@@ -138,6 +138,7 @@ A small `std.normalize(s)` is also in scope in card scripts. The full `std` (bel
- - Ctrl/Cmd+Enter always goes to the app (submit or reveal).
- - Escape goes to the app. Ctrl/Cmd+Z undoes the last rating in result mode or when focus is outside an answer field; inside an answer field it keeps its normal text-undo behavior. Undo also works after advancing to the next card. In answer mode a card can keep Ctrl/Cmd+Z for its own undo handler with `preventDefault()`.
- - In answer mode, Space, Enter, `r` (replay the card's audio), `u`, `=`, `-`, `!` and `@` go to the app only when the card's own handler didn't call `preventDefault()` and focus isn't in an input. In result mode, 1–4 and the same keys are forwarded the same way, for rating, replaying audio (`r`), undo, burying (`=` the note, `-` the card) and suspending (`!` the note, `@` the card), as in Anki.
-+- Keys pressed while the focus is in the app rather than in the card (after a click in the sidebar or on the page) normally stay with the app. A card that wants Enter and Space in that case puts `data-etude-keys` on any element (`<div class="lesson" data-etude-keys>`). In answer and result mode, when the target in the app isn't a field, button, link or dialog, the app then sends the frame `{etude: 1, type: "key", req, key, shift, alt, ctrl, meta}` (`key` is `"Enter"` or `" "`). The runtime dispatches a `keydown` with those modifiers on the card's focused element, or on `body` when nothing or a field has the focus (a half-typed answer is never submitted this way), and answers `{etude: 1, type: "key-result", req, handled}`, where `handled` says whether a handler called `preventDefault()`. Only when it didn't (or no answer comes within 200 ms) does the app act on the key as before. The event is synthetic (`isTrusted` is false), so it doesn't press a focused button or toggle a `<details>`: a handler that wants that does it itself. It isn't forwarded back to the app. Cards without `data-etude-keys` are never offered these keys. In answer mode only (in result mode 1–4 rate the card), a single `1`–`9` or `a`–`i` without Ctrl, Cmd or Alt is offered the same way, as `key` `"1"` … `"i"` (`"A"` with Shift or Caps Lock), but only to a card where an element with `data-etude-keys` names that key, in either case: a multiple-choice card puts `data-etude-keys="123456789abcdefghi"` on its options. An empty `data-etude-keys` still asks for Enter and Space alone. Such a key is dispatched on the card's focused element like Enter, so a handler on `window` sees it; when the card doesn't call `preventDefault()` the app does what it did before (nothing, in answer mode). With the focus in the card the key reaches the card's own handlers directly and isn't offered again.
- - On mount, focus goes to the first usable `[autofocus]` target, otherwise the first visible, enabled typing field (input, textarea or contenteditable editor). Buttons are a fallback for cards without a typing field. Previews (the card beside its fields in Browse, the type gallery) don't take the focus.
- - The frame resizes to the card's height automatically. Don't use fixed heights or internal scrolling for the whole card.
- - The app keeps the typing field that has the focus on screen. When it gets the focus, and again when the on-screen keyboard opens, the page scrolls so the field sits as low as it shows whole, above the keyboard and the app's bars, with as much of the card above it as fits. A card that fits on the screen doesn't move. Calling `focus()` on a field is enough; the card doesn't scroll anything itself.
 diff --git a/runtime/runtime.js b/runtime/runtime.js
-index a0bf077..2882dba 100644
+index a0bf077..fbc6b1f 100644
 --- a/runtime/runtime.js
 +++ b/runtime/runtime.js
-@@ -580,9 +580,46 @@ function isEmptyField(el) {
-   return "value" in el && !el.value;
- }
+@@ -6,6 +6,7 @@ import math from "./mathexpr.js";
+ import { cardAudio, markFrontAudio, selectCardAudio } from "./audio.js";
+ import { installDock, installStickyPrompt } from "./dock.js";
+ import { applyCardI18n } from "./i18n.js";
++import { isOfferedKey, offerKey } from "./etude-cf-keys.js";
  
-+// Keys the app offered to the card (offerKey) already went through the app: they aren't forwarded back to it.
-+const offered = new WeakSet();
-+
-+/**
-+ * Enter or Space pressed while the focus is in the app, outside this frame. Only a card that asks for it (an element
-+ * with `data-etude-keys`) gets it, as a keydown on its focused element (the body when that is a field, so a half-typed
-+ * answer isn't submitted); every other card leaves the key to the app as before. A single 1-9 or a-i (the app offers
-+ * these in answer mode only) goes only to a card where such an element names it, as `data-etude-keys="1234abcd"`
-+ * (either case); an empty attribute still means Enter and Space alone. Returns whether the card called
-+ * preventDefault(); if not, the app handles the key itself.
-+ */
-+function offerKey(msg) {
-+  const choice = typeof msg.key === "string" && /^[1-9a-i]$/i.test(msg.key);
-+  if (msg.key !== "Enter" && msg.key !== " " && !choice) return false;
-+  const asking = [...document.querySelectorAll("[data-etude-keys]")];
-+  if (!asking.length) return false;
-+  if (choice && !asking.some((el) => (el.getAttribute("data-etude-keys") || "").toLowerCase().includes(msg.key.toLowerCase()))) return false;
-+  const a = document.activeElement;
-+  const typing = a instanceof HTMLElement && (a.matches("input, textarea, select, [contenteditable]") || a.isContentEditable);
-+  const target = a instanceof HTMLElement && a !== document.documentElement && !typing ? a : document.body;
-+  const ev = new KeyboardEvent("keydown", {
-+    key: msg.key,
-+    code: msg.key === "Enter" ? "Enter" : msg.key === " " ? "Space" : /\d/.test(msg.key) ? "Digit" + msg.key : "Key" + msg.key.toUpperCase(),
-+    shiftKey: !!msg.shift,
-+    altKey: !!msg.alt,
-+    ctrlKey: !!msg.ctrl,
-+    metaKey: !!msg.meta,
-+    bubbles: true,
-+    cancelable: true,
-+    composed: true,
-+  });
-+  offered.add(ev);
-+  target.dispatchEvent(ev);
-+  return ev.defaultPrevented;
-+}
-+
+ // Sound: etude.play(), and in Chromium every <audio> routed through Web Audio (see audio.js for why).
+ const audio = cardAudio(window);
+@@ -583,6 +584,7 @@ function isEmptyField(el) {
  function forwardKeys() {
    window.addEventListener("keydown", (e) => {
      if (e.isComposing || e.keyCode === 229) return;
-+    if (offered.has(e)) return;
++    if (isOfferedKey(e)) return;
      const typing = e.target instanceof HTMLElement && (e.target.matches("input, textarea, select, [contenteditable]") || e.target.isContentEditable);
      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
        e.preventDefault();
-@@ -887,6 +924,7 @@ export function boot(main, templateHtml, assets) {
+@@ -887,6 +889,7 @@ export function boot(main, templateHtml, assets) {
      } else if (msg.type === "collect") api?._collect(msg.anyway === true && !!dock?.docked);
      else if (msg.type === "result") api?._result(msg.result, { morph: msg.morph });
      else if (msg.type === "snapshot") send("snapshot", { req: msg.req, leaves: api && api.morph !== false && !motionReduced() ? serializeLeaves(morphLeaves(api.root)) : null });
@@ -70,100 +27,68 @@ index a0bf077..2882dba 100644
      else if (msg.type === "locale") api?._locale(msg.locale, msg.strings, msg.stringLocales);
      else if (msg.type === "screen") api?._screen(msg.height, msg.fullscreen);
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index fe7c891..cbb8423 100644
+index fe7c891..8de6eb6 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
-@@ -43,6 +43,18 @@ export interface CardFrameHandle {
-   playAudio(opts?: { scope?: "all" | "answer"; skipSrcs?: string[] }): void;
-   /** Stop any playing audio inside the card frame. */
-   stopAudio(): void;
-+  /** Offers a key pressed while the focus is in the app to a card that asked for such keys (`data-etude-keys`).
-+   * Resolves true when the card called `preventDefault()` on it; false otherwise, or when it doesn't answer. */
-+  key(key: AppKey): Promise<boolean>;
-+}
-+
-+/** A key the app offers to the card (see `CardFrameHandle.key`). */
-+export interface AppKey {
-+  key: string;
-+  shift: boolean;
-+  alt: boolean;
-+  ctrl: boolean;
-+  meta: boolean;
- }
+@@ -11,6 +11,7 @@ import { MEDIA_EVENT, MEDIA_STATE_EVENT, mediaPending } from "@/lib/sync";
+ import { useFieldOnScreen } from "@/lib/field-on-screen";
+ import { connectMidi, subscribeMidi } from "@/lib/midi";
+ import { trackEvent } from "@/lib/telemetry";
++import { useAppKeys } from "@/etude-cf/app-keys";
  
- export interface CardPrompt {
-@@ -238,6 +250,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+ // Where the serverless builds keep the editor kit, from this bundle file (assets/…). A variable, so
+ // the bundler leaves it alone: the kit is built after the app.
+@@ -236,6 +237,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(props, ref) {
+   const { t: translate } = useI18n();
    const iframe = useRef<HTMLIFrameElement>(null);
++  const appKeys = useAppKeys(iframe);
    const [height, setHeight] = useState(props.initialHeight ?? props.minHeight ?? 120);
    const snaps = useRef(new Map<number, (leaves: unknown[] | null) => void>());
-+  const keys = useRef(new Map<number, (handled: boolean) => void>());
    const [loaded, setLoaded] = useState(false);
-   const latest = useRef(props);
-   latest.current = props;
-@@ -345,6 +358,13 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -345,6 +347,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      frameElement: () => iframe.current,
      playAudio: (opts) => post({ type: "audio", action: "play", ...(opts?.scope ? { scope: opts.scope } : {}), ...(opts?.skipSrcs ? { skipSrcs: opts.skipSrcs } : {}) }),
      stopAudio: () => post({ type: "audio", action: "stop" }),
-+    key: (k) => new Promise((resolve) => {
-+      const req = Math.random();
-+      const done = (handled: boolean) => { keys.current.delete(req); resolve(handled); };
-+      keys.current.set(req, done);
-+      post({ type: "key", req, key: k.key, shift: k.shift, alt: k.alt, ctrl: k.ctrl, meta: k.meta });
-+      setTimeout(() => done(false), 200);
-+    }),
++    key: appKeys.key,
    }), [post]);
  
    useEffect(() => {
-@@ -447,6 +467,9 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -447,6 +450,9 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
            }
            break;
          }
 +        case "key-result":
-+          keys.current.get(msg.req)?.(msg.handled === true);
++          appKeys.result(msg);
 +          break;
          case "leave-focus":
            p.onLeaveFocus?.();
            break;
 diff --git a/web/src/pages/study.tsx b/web/src/pages/study.tsx
-index 5df5da5..e3a5293 100644
+index 5df5da5..93e9af9 100644
 --- a/web/src/pages/study.tsx
 +++ b/web/src/pages/study.tsx
-@@ -1085,6 +1085,10 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
-     }
-   }, [cardGen, phoneMenuOpen, phase, card, reveal, rate, result, undo, setAside, again, chatting, backToRating, flipping, leaveFocus, flip, currentKey, studyPrefs.spaceAnswersCard]);
+@@ -36,6 +36,7 @@ import {
+ } from "@/components/study-shell";
+ import { useI18n } from "@/lib/i18n";
+ import { openFeedback } from "@/components/feedback-dialog";
++import { useAppKeyOffer } from "@/etude-cf/app-keys";
  
-+  // The latest onKey, for a key the card handed back after a round trip (see offerKey below).
-+  const onKeyRef = useRef(onKey);
-+  onKeyRef.current = onKey;
-+
+ type Phase = "loading" | "answer" | "grading" | "result" | "done";
+ 
+@@ -299,6 +300,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
+   const askInput = useRef<HTMLInputElement>(null);
+   const quiet = useRef(0);
+   const cardGenRef = useRef(0);
++  const offerToCard = useAppKeyOffer(() => ({ frame: flip?.side === "back" ? backFrame.current : frame.current, phase, blocked: phoneMenuOpen || chatting || flipping, cardGen: cardGenRef, onKey }));
+   const askAbortRef = useRef<AbortController | null>(null);
    useEffect(() => {
-     const h = (e: KeyboardEvent) => {
-       if (e.defaultPrevented || e.isComposing) return;
-@@ -1113,12 +1117,26 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
+     return () => {
+@@ -1113,6 +1115,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
        }
        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
          if (e.key === " ") e.preventDefault();
-+        // Enter or Space with the focus in the app (the sidebar, the page) goes to the card first when it asks for
-+        // keys (data-etude-keys, runtime.js offerKey); the app acts on it only when the card didn't use it, and only
-+        // while the same card is still up.
-+        const live = flip?.side === "back" ? backFrame.current : frame.current;
-+        const offerable = !phoneMenuOpen && !chatting && !flipping && !!live
-+          && !t?.closest("select, button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=option], dialog, [role=dialog], [role=alertdialog]");
-+        // A single 1-9 or a-i in answer mode (a multiple-choice card picks an option with it) goes the same way, to a
-+        // card whose data-etude-keys names it. Not in result mode: there 1-4 rate the card.
-+        if (offerable && live && (((e.key === "Enter" || e.key === " ") && (phase === "answer" || phase === "result")) || (/^[1-9a-i]$/i.test(e.key) && phase === "answer"))) {
-+          const k = { key: e.key, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey };
-+          const gen = cardGenRef.current;
-+          void live.key(k).then((handled) => { if (!handled && gen === cardGenRef.current) onKeyRef.current(k.key); });
-+          return;
-+        }
++        if (offerToCard(e, t)) return;
          onKey(e.key);
        }
      };
-     window.addEventListener("keydown", h);
-     return () => window.removeEventListener("keydown", h);
--  }, [onKey, phoneMenuOpen, focused, leaveFocus, chatting, backToRating, exit]);
-+  }, [onKey, phoneMenuOpen, focused, leaveFocus, chatting, backToRating, exit, flip, flipping, phase]);
- 
-   const suggested = result?.grade.suggested ?? null;
-   const remaining = studyRemainingCounts(counts);

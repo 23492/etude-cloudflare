@@ -1,0 +1,100 @@
+diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
+index fe7c891..f5fdb96 100644
+--- a/web/src/components/card-frame.tsx
++++ b/web/src/components/card-frame.tsx
+@@ -2,6 +2,7 @@
+ // the app only through postMessage, so a shared deck can't touch your data.
+ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+ import { cn } from "@/lib/utils";
++import { useCardStart } from "@/etude-cf/card-start";
+ import { api, type Grade } from "@/lib/api";
+ import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
+ import { cardStrings, I18N_EVENT, t, useI18n } from "@/lib/i18n";
+@@ -241,7 +242,8 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+   const [loaded, setLoaded] = useState(false);
+   const latest = useRef(props);
+   latest.current = props;
+-  const onField = useFieldOnScreen(iframe, props.frameKey);
++  const start = useCardStart(props, loaded, (src) => { const type = typeOfSrc(src); if (type) forgetTypePrefs(type); }, height);
++  const onField = useFieldOnScreen(iframe, start.fieldKey);
+ 
+   const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
+     iframe.current?.contentWindow?.postMessage({ etude: 1, ...msg }, "*", transfer);
+@@ -294,19 +296,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+   // HTML from the core and show it as srcdoc. The frame then asks for media over postMessage. (A
+   // sandboxed frame loaded by URL wouldn't work offline: the service worker doesn't serve it.)
+   const local = isLocal() && !props.html && !!props.src;
+-  const [localHtml, setLocalHtml] = useState<string | null>(null);
+-  useEffect(() => {
+-    if (!local) return;
+-    let live = true;
+-    setLocalHtml(null);
+-    etudeFetch(props.src!)
+-      .then((r) => r.text())
+-      .then((html) => live && setLocalHtml(html))
+-      .catch((e) => { if (live) latest.current.onError?.(String(e?.message ?? e)); });
+-    return () => {
+-      live = false;
+-    };
+-  }, [local, props.src, props.frameKey]);
++  const localHtml = start.html;
+ 
+   // With a server, unsaved HTML (type editor, Market previews) is posted once and loaded by URL:
+   // a srcdoc frame inherits the app page's Content-Security-Policy, which blocks a card's inline code.
+@@ -351,14 +341,16 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+     setLoaded(false);
+     let midiUnsub: (() => void) | null = null;
+     let deckEventsSent = 0;
++    const started = start.messages(() => onMessage(new MessageEvent("message", { data: { etude: 1, type: "mounted" }, source: iframe.current?.contentWindow ?? null })));
+     const onMessage = (e: MessageEvent) => {
+       if (e.source !== iframe.current?.contentWindow) return;
+       const msg = e.data;
+       if (!msg || msg.etude !== 1) return;
+       const p = latest.current;
++      if (started.see(msg)) return;
+       switch (msg.type) {
+         case "loaded":
+-          prefsFor(typeOfSrc(p.src))
++          started.prefs(prefsFor(typeOfSrc(p.src)))
+             .catch(() => ({}))
+             .then((prefs) => {
+               if (e.source !== iframe.current?.contentWindow) return;
+@@ -525,7 +517,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+       midiUnsub = null;
+       window.removeEventListener("message", onMessage);
+     };
+-  }, [props.frameKey, post, onField]);
++  }, [start.loadKey, post, onField]);
+ 
+   const localDoc = (html: string | undefined) => (html !== undefined && isLocal() ? withPageNonce(html) : html);
+ 
+@@ -557,8 +549,10 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+     };
+   }, [post]);
+ 
++  if (start.shield) return start.shield;
+   return (
+     <iframe
++      key={start.loadKey}
+       ref={iframe}
+       title={translate("study.frame.title")}
+       sandbox="allow-scripts"
+diff --git a/web/src/lib/sync.ts b/web/src/lib/sync.ts
+index 85dcba6..7ff541a 100644
+--- a/web/src/lib/sync.ts
++++ b/web/src/lib/sync.ts
+@@ -1,4 +1,5 @@
+ import { etudeFetch } from "./transport";
++import { trackSync } from "../etude-cf/sync-state";
+ 
+ /** What the app needs from the sync status: events and media files that came from other devices. */
+ export type SyncSeen = { received?: number; lastSync?: string | null; media?: { active: boolean; received: number; error?: string | null } };
+@@ -37,7 +38,7 @@ export function autoSync(o: { pendingOnly?: boolean } = {}): Promise<SyncSeen |
+ async function runAutoSync(o: { pendingOnly?: boolean }): Promise<SyncSeen | null> {
+   syncStatusCache = null;
+   try {
+-    const r = await etudeFetch("/api/sync/auto", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) });
++    const r = await trackSync(etudeFetch("/api/sync/auto", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) }));
+     if (!r.ok) return null;
+     const st: SyncSeen = await r.json();
+     syncStatusCache = { at: Date.now(), value: st };
