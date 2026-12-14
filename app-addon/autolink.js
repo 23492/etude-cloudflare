@@ -50,19 +50,55 @@
     }).catch(function () { return null; });
   }
 
+  // The notice: a large pill in the top strip (where the screen title and toolbar sit), so it covers neither the card
+  // nor the answer buttons at the bottom. Colours, radius and font come from the app's theme tokens (web/src/index.css),
+  // with fallbacks in case the theme hasn't loaded yet. It slides in, then pulses calmly while signing in; with
+  // prefers-reduced-motion nothing moves and a fixed ring keeps it prominent. It takes no focus and no pointer events
+  // and has no key handlers, so 1-4 and Enter keep going to the study screen.
+  var CSS =
+    "#etude-autolink{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 4px);transform:translateX(-50%);z-index:2147483647;" +
+    "box-sizing:border-box;max-width:calc(100vw - 24px);width:max-content;display:flex;align-items:center;gap:10px;" +
+    "padding:9px 18px;border-radius:999px;font:600 16px/1.25 var(--font-sans,system-ui,sans-serif);" +
+    "background:var(--card,#262626);color:var(--card-foreground,#f5f5f5);border:2px solid var(--etude-autolink-c);" +
+    "box-shadow:0 0 0 0 var(--etude-autolink-ring),0 6px 24px rgba(0,0,0,.35);pointer-events:none;user-select:none;" +
+    "--etude-autolink-c:var(--primary,#7db0b3);--etude-autolink-ring:color-mix(in oklab,var(--etude-autolink-c) 45%,transparent);" +
+    "animation:etude-autolink-in .45s cubic-bezier(.2,.9,.3,1.2) both,etude-autolink-pulse 1.8s ease-in-out .45s infinite;transition:opacity .4s}" +
+    "#etude-autolink[data-state=ok]{--etude-autolink-c:var(--success,#4ade80);animation:etude-autolink-in .45s cubic-bezier(.2,.9,.3,1.2) both}" +
+    "#etude-autolink[data-state=error]{--etude-autolink-c:var(--danger,#f87171);white-space:normal;animation:etude-autolink-in .45s cubic-bezier(.2,.9,.3,1.2) both}" +
+    "#etude-autolink .etude-autolink-dot{flex:none;width:18px;height:18px;border-radius:50%;box-sizing:border-box;" +
+    "border:3px solid var(--etude-autolink-c);border-right-color:transparent;animation:etude-autolink-spin .9s linear infinite}" +
+    "#etude-autolink:not([data-state=busy]) .etude-autolink-dot{border-right-color:var(--etude-autolink-c);background:var(--etude-autolink-c);animation:none}" +
+    "@media (min-width:640px){#etude-autolink{top:6px;font-size:18px;padding:11px 26px;gap:12px}#etude-autolink .etude-autolink-dot{width:20px;height:20px}}" +
+    "@keyframes etude-autolink-in{from{opacity:0;transform:translate(-50%,-140%)}to{opacity:1;transform:translate(-50%,0)}}" +
+    "@keyframes etude-autolink-pulse{0%,100%{box-shadow:0 0 0 0 var(--etude-autolink-ring),0 6px 24px rgba(0,0,0,.35);transform:translateX(-50%) scale(1)}" +
+    "50%{box-shadow:0 0 0 8px transparent,0 6px 24px rgba(0,0,0,.35);transform:translateX(-50%) scale(1.04)}}" +
+    "@keyframes etude-autolink-spin{to{rotate:360deg}}" +
+    "@media (prefers-reduced-motion:reduce){#etude-autolink,#etude-autolink[data-state],#etude-autolink .etude-autolink-dot{animation:none;transition:none}" +
+    "#etude-autolink{box-shadow:0 0 0 4px var(--etude-autolink-ring),0 6px 24px rgba(0,0,0,.35)}}";
+
   function banner(text, ok) {
     try {
+      if (!document.getElementById("etude-autolink-style")) {
+        var st = document.createElement("style");
+        st.id = "etude-autolink-style";
+        st.textContent = CSS;
+        document.head.appendChild(st);
+      }
       var el = document.getElementById("etude-autolink");
       if (!el) {
         el = document.createElement("div");
         el.id = "etude-autolink";
         el.setAttribute("role", "status");
-        el.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483647;padding:8px 14px;border-radius:999px;font:13px system-ui,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.15);transition:opacity .4s";
+        el.setAttribute("aria-live", "polite");
+        var dot = document.createElement("span");
+        dot.className = "etude-autolink-dot";
+        dot.setAttribute("aria-hidden", "true");
+        el.appendChild(dot);
+        el.appendChild(document.createElement("span"));
         document.body.appendChild(el);
       }
-      el.style.background = ok === false ? "#fde8e8" : "#eef6ee";
-      el.style.color = ok === false ? "#8a1c1c" : "#1d4d1d";
-      el.textContent = text;
+      el.setAttribute("data-state", ok === false ? "error" : ok ? "ok" : "busy");
+      el.lastChild.textContent = text;
       el.style.opacity = "1";
       if (ok !== undefined) setTimeout(function () { el.style.opacity = "0"; setTimeout(function () { el.remove(); }, 500); }, 3500);
     } catch (e) {}
