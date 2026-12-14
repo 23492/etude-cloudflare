@@ -50,13 +50,14 @@
     }).catch(function () { return null; });
   }
 
-  // The notice: a large pill in the top strip (where the screen title and toolbar sit), so it covers neither the card
-  // nor the answer buttons at the bottom. Colours, radius and font come from the app's theme tokens (web/src/index.css),
+  // The notice: a large pill near the top that covers nothing on the screen. place() puts it in the first free band
+  // from the top down (under the header, above the card on the study screen): no text, control, card frame, image or
+  // panel with its own background under it. It is fixed, so the page itself doesn't move. Colours, radius and font come from the app's theme tokens (web/src/index.css),
   // with fallbacks in case the theme hasn't loaded yet. It slides in, then pulses calmly while signing in; with
   // prefers-reduced-motion nothing moves and a fixed ring keeps it prominent. It takes no focus and no pointer events
   // and has no key handlers, so 1-4 and Enter keep going to the study screen.
   var CSS =
-    "#etude-autolink{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 4px);transform:translateX(-50%);z-index:2147483647;" +
+    "#etude-autolink{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 4px);visibility:hidden;transform:translateX(-50%);z-index:2147483647;" +
     "box-sizing:border-box;max-width:calc(100vw - 24px);width:max-content;display:flex;align-items:center;gap:10px;" +
     "padding:9px 18px;border-radius:999px;font:600 16px/1.25 var(--font-sans,system-ui,sans-serif);" +
     "background:var(--card,#262626);color:var(--card-foreground,#f5f5f5);border:2px solid var(--etude-autolink-c);" +
@@ -68,13 +69,65 @@
     "#etude-autolink .etude-autolink-dot{flex:none;width:18px;height:18px;border-radius:50%;box-sizing:border-box;" +
     "border:3px solid var(--etude-autolink-c);border-right-color:transparent;animation:etude-autolink-spin .9s linear infinite}" +
     "#etude-autolink:not([data-state=busy]) .etude-autolink-dot{border-right-color:var(--etude-autolink-c);background:var(--etude-autolink-c);animation:none}" +
-    "@media (min-width:640px){#etude-autolink{top:6px;font-size:18px;padding:11px 26px;gap:12px}#etude-autolink .etude-autolink-dot{width:20px;height:20px}}" +
+    "@media (min-width:640px){#etude-autolink{font-size:18px;padding:11px 26px;gap:12px}#etude-autolink .etude-autolink-dot{width:20px;height:20px}}" +
     "@keyframes etude-autolink-in{from{opacity:0;transform:translate(-50%,-140%)}to{opacity:1;transform:translate(-50%,0)}}" +
     "@keyframes etude-autolink-pulse{0%,100%{box-shadow:0 0 0 0 var(--etude-autolink-ring),0 6px 24px rgba(0,0,0,.35);transform:translateX(-50%) scale(1)}" +
     "50%{box-shadow:0 0 0 8px transparent,0 6px 24px rgba(0,0,0,.35);transform:translateX(-50%) scale(1.04)}}" +
     "@keyframes etude-autolink-spin{to{rotate:360deg}}" +
     "@media (prefers-reduced-motion:reduce){#etude-autolink,#etude-autolink[data-state],#etude-autolink .etude-autolink-dot{animation:none;transition:none}" +
     "#etude-autolink{box-shadow:0 0 0 4px var(--etude-autolink-ring),0 6px 24px rgba(0,0,0,.35)}}";
+
+  // Things the notice must not cover: text (its own line boxes), controls, frames, media, and boxes with their own
+  // background, border or shadow that are smaller than most of the screen (cards, toolbars, panels; not page backgrounds).
+  var SOLID = "a,button,input,select,textarea,iframe,img,svg,video,canvas,[role=button],[role=tab],[role=link],[tabindex]";
+  function obstacles(band) {
+    var out = [], vw = innerWidth, vh = innerHeight, all = document.body.getElementsByTagName("*");
+    for (var i = 0; i < all.length; i++) {
+      var e = all[i];
+      if (e.id === "etude-autolink" || e.id === "etude-autolink-style" || e.closest("#etude-autolink")) continue;
+      var r = e.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || r.right <= band.left || r.left >= band.right || r.bottom <= 0 || r.top >= vh) continue;
+      var cs = getComputedStyle(e);
+      if (cs.visibility === "hidden" || cs.display === "contents" || +cs.opacity === 0) continue;
+      if (e.matches(SOLID)) { out.push(r); continue; }
+      for (var c = e.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3 && /\S/.test(c.nodeValue)) {
+          var rg = document.createRange(); rg.selectNodeContents(c);
+          var rs = rg.getClientRects();
+          for (var k = 0; k < rs.length; k++) out.push(rs[k]);
+        }
+      }
+      var boxed = (cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") || cs.backgroundImage !== "none" ||
+        parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderBottomWidth) > 0 || cs.boxShadow !== "none";
+      if (boxed && r.width * r.height < 0.6 * vw * vh) out.push(r);
+    }
+    return out;
+  }
+  function place(el) {
+    try {
+      var h = el.offsetHeight, w = el.offsetWidth, vh = innerHeight, gap = 8;
+      var band = { left: (innerWidth - w) / 2 - gap, right: (innerWidth + w) / 2 + gap };
+      var obs = obstacles(band), top = null;
+      for (var y = 4; y + h <= vh - 4; y += 2) {
+        var hit = null;
+        for (var i = 0; i < obs.length; i++) {
+          var r = obs[i];
+          if (r.right > band.left && r.left < band.right && r.bottom > y - gap && r.top < y + h + gap) { hit = r; break; }
+        }
+        if (!hit) { top = y; break; }
+        y = Math.max(y, Math.ceil(hit.bottom + gap) - 2);
+      }
+      el.style.top = (top === null ? 4 : top) + "px"; // no free band at all: back to the top edge
+      el.style.visibility = "visible";
+    } catch (e) { el.style.visibility = "visible"; }
+  }
+  var placing = 0;
+  function keepPlaced(el) {
+    place(el);
+    if (placing) return;
+    // The screen under it can change while signing in (route, card, keyboard); re-place a few times a second while it shows.
+    placing = setInterval(function () { if (!el.isConnected) { clearInterval(placing); placing = 0; return; } place(el); }, 300);
+  }
 
   function banner(text, ok) {
     try {
@@ -100,6 +153,7 @@
       el.setAttribute("data-state", ok === false ? "error" : ok ? "ok" : "busy");
       el.lastChild.textContent = text;
       el.style.opacity = "1";
+      keepPlaced(el);
       if (ok !== undefined) setTimeout(function () { el.style.opacity = "0"; setTimeout(function () { el.remove(); }, 500); }, 3500);
     } catch (e) {}
   }
