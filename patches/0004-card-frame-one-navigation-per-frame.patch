@@ -1,8 +1,8 @@
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index fbfb9e2..be1b077 100644
+index da3e817..b4e3b37 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
-@@ -360,7 +360,21 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -378,7 +378,21 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      if (type) forgetTypePrefs(type);
      setTries({ key: props.frameKey, n: run.n + 1, from: run.n + 1, failed: null });
    };
@@ -25,9 +25,9 @@ index fbfb9e2..be1b077 100644
  
    const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
      iframe.current?.contentWindow?.postMessage({ etude: 1, ...msg }, "*", transfer);
-@@ -398,11 +412,6 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
-     };
-   }, [loaded, props.fitScreen, props.fitMargin, post, screenHeight]);
+@@ -427,11 +441,6 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+     if (!props.allowFullScreen && el && document.fullscreenElement === el) void document.exitFullscreen();
+   }, [props.allowFullScreen]);
  
 -  // With no server (the core runs in this tab), a served frame can't be loaded by URL: fetch its
 -  // HTML from the core and show it as srcdoc. The frame then asks for media over postMessage. (A
@@ -37,7 +37,7 @@ index fbfb9e2..be1b077 100644
    // Declared before the effects that note steps, so it runs first.
    useEffect(() => {
      if (!watched || failed) return;
-@@ -416,8 +425,8 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -445,8 +454,8 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      if (!local) return;
      let live = true;
      const key = loadKey;
@@ -47,7 +47,7 @@ index fbfb9e2..be1b077 100644
      noteHtml("html asked");
      etudeFetch(props.src!)
        .then((r) => {
-@@ -426,12 +435,12 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -455,12 +464,12 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
          if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
          return r.text();
        })
@@ -62,7 +62,7 @@ index fbfb9e2..be1b077 100644
  
    // The watchdog: no "mounted" in time, load the frame again (or give up, see giveUp).
    useEffect(() => {
-@@ -504,6 +513,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -533,6 +542,9 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      const noteMsg = note.current;
      let started = false;
      let sized = false;
@@ -72,7 +72,7 @@ index fbfb9e2..be1b077 100644
      const onMessage = (e: MessageEvent) => {
        if (e.source !== iframe.current?.contentWindow) return;
        const msg = e.data;
-@@ -515,7 +527,16 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -544,7 +556,17 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
          sized = true;
          noteMsg(`size ${msg.height}`);
        }
@@ -81,7 +81,8 @@ index fbfb9e2..be1b077 100644
 +        started = true;
 +        setLoaded(true);
 +        p.onMounted?.();
-+        if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false) {
++        const idleAnswer = p.autoFocus === true && document.activeElement === document.body;
++        if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false && canAutoFocusCardFrame(document, navigator, idleAnswer)) {
 +          // The card's field is placed on screen by onField, not by the frame scrolling into view.
 +          iframe.current?.focus({ preventScroll: true });
 +          post({ type: "focus" });
@@ -90,13 +91,14 @@ index fbfb9e2..be1b077 100644
        switch (msg.type) {
          case "loaded":
            prefsFor(typeOfSrc(p.src), noteMsg)
-@@ -551,13 +572,15 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -582,14 +604,15 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
            break;
          }
-         case "mounted":
+         case "mounted": {
 -          setLoaded(true);
 -          p.onMounted?.();
--          if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false) {
+-          const idleAnswer = p.autoFocus === true && document.activeElement === document.body;
+-          if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false && canAutoFocusCardFrame(document, navigator, idleAnswer)) {
 -            // The card's field is placed on screen by onField, not by the frame scrolling into view.
 -            iframe.current?.focus({ preventScroll: true });
 -            post({ type: "focus" });
@@ -110,9 +112,9 @@ index fbfb9e2..be1b077 100644
            }
 +          start();
            break;
+         }
          case "audio-srcs":
-           if (Array.isArray(msg.srcs)) p.onAudioSrcs?.(msg.srcs.filter((s: unknown): s is string => typeof s === "string"));
-@@ -567,6 +590,12 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -600,6 +623,12 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
              const h = Math.max(p.minHeight ?? 60, Math.min(msg.height + FRAME_SLACK, 6000));
              setHeight(h);
              p.onSize?.(h);
@@ -125,7 +127,7 @@ index fbfb9e2..be1b077 100644
            }
            break;
          case "morph":
-@@ -727,6 +756,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -771,6 +800,9 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      );
    }
  
@@ -135,12 +137,12 @@ index fbfb9e2..be1b077 100644
    return (
      <iframe
        key={loadKey}
-@@ -734,7 +766,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
-       title={translate("study.frame.title")}
-       sandbox="allow-scripts"
+@@ -780,7 +812,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
        src={served ? (docUrl ?? undefined) : props.html !== undefined || local ? undefined : props.src}
--      srcDoc={served ? undefined : localDoc(props.html ?? (local ? (localHtml ?? "") : undefined))}
-+      srcDoc={served ? undefined : localDoc(props.html ?? (local ? (html ?? "") : undefined))}
+       // Leave the initial about:blank in place until the offline HTML arrives.
+       // Replacing an empty srcdoc would consume a Back press in the parent page.
+-      srcDoc={served ? undefined : localDoc(props.html ?? (local ? (localHtml ?? undefined) : undefined))}
++      srcDoc={served ? undefined : localDoc(props.html ?? (local ? (html ?? undefined) : undefined))}
        // No opacity fade: on macOS WebKit the faded-in card frame could stop painting.
        className={cn("block w-full border-0 bg-transparent", props.className)}
        style={{ height, colorScheme: scheme }}

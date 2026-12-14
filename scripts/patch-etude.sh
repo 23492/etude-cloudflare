@@ -15,7 +15,8 @@ for p in "$here"/patches/*.patch; do
   git apply "$p"
   echo "applied patches/$(basename "$p")"
 done
-files=(src/core/account.ts src/core/telemetry.ts web/src/components/settings-sync.tsx web/src/components/onboarding.tsx web/src/components/settings-account.tsx)
+# (web/src/components/onboarding.tsx left this list with Etude v3.8.24, which removed that onboarding; the new one names no Sync server.)
+files=(src/core/account.ts src/core/telemetry.ts web/src/components/settings-sync.tsx web/src/components/settings-account.tsx)
 for f in "${files[@]}"; do
   grep -q 'https://sync.etude.study' "$f" || { echo "patch target moved: $f no longer mentions sync.etude.study" >&2; exit 1; }
   sed -i "s#https://sync.etude.study#${url}#g; s#Leave empty for sync.etude.study#Leave empty for ${url}#g" "$f"
