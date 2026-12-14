@@ -77,8 +77,9 @@
     "@media (prefers-reduced-motion:reduce){#etude-autolink,#etude-autolink[data-state],#etude-autolink .etude-autolink-dot{animation:none;transition:none}" +
     "#etude-autolink{box-shadow:0 0 0 4px var(--etude-autolink-ring),0 6px 24px rgba(0,0,0,.35)}}";
 
-  // Things the notice must not cover: text (its own line boxes), controls, frames, media, and boxes with their own
-  // background, border or shadow that are smaller than most of the screen (cards, toolbars, panels; not page backgrounds).
+  // Things the notice must not cover: text (its own line boxes), controls, frames and media, and boxes with their own
+  // background, border or shadow (cards, toolbars, panels). Something that fills most of the screen counts only when it
+  // floats (a dialog or sheet); otherwise it is the page or screen container itself.
   var SOLID = "a,button,input,select,textarea,iframe,img,svg,video,canvas,[role=button],[role=tab],[role=link],[tabindex]";
   function obstacles(band) {
     var out = [], vw = innerWidth, vh = innerHeight, all = document.body.getElementsByTagName("*");
@@ -89,35 +90,49 @@
       if (r.width < 1 || r.height < 1 || r.right <= band.left || r.left >= band.right || r.bottom <= 0 || r.top >= vh) continue;
       var cs = getComputedStyle(e);
       if (cs.visibility === "hidden" || cs.display === "contents" || +cs.opacity === 0) continue;
-      if (e.matches(SOLID)) { out.push(r); continue; }
       for (var c = e.firstChild; c; c = c.nextSibling) {
         if (c.nodeType === 3 && /\S/.test(c.nodeValue)) {
           var rg = document.createRange(); rg.selectNodeContents(c);
           var rs = rg.getClientRects();
-          for (var k = 0; k < rs.length; k++) out.push(rs[k]);
+          for (var k = 0; k < rs.length; k++) out.push({ r: rs[k], w: 1 });
         }
       }
-      var boxed = (cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") || cs.backgroundImage !== "none" ||
-        parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderBottomWidth) > 0 || cs.boxShadow !== "none";
-      if (boxed && r.width * r.height < 0.6 * vw * vh) out.push(r);
+      var small = r.width * r.height < 0.6 * vw * vh || cs.position === "fixed" || cs.position === "sticky";
+      if (!small) continue;
+      if (e.matches(SOLID)) { out.push({ r: r, w: 4 }); continue; }
+      if ((cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") || cs.backgroundImage !== "none" ||
+        parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderBottomWidth) > 0 || cs.boxShadow !== "none") out.push({ r: r, w: 1 });
     }
     return out;
   }
+  // First free band from the top down. When a screen has none, the band that covers least, weighing controls heaviest.
   function place(el) {
     try {
-      var h = el.offsetHeight, w = el.offsetWidth, vh = innerHeight, gap = 8;
+      var h = el.offsetHeight, w = el.offsetWidth, vh = innerHeight, gap = 8, y, i, r;
       var band = { left: (innerWidth - w) / 2 - gap, right: (innerWidth + w) / 2 + gap };
       var obs = obstacles(band), top = null;
-      for (var y = 4; y + h <= vh - 4; y += 2) {
+      for (y = 4; y + h <= vh - 4; y += 2) {
         var hit = null;
-        for (var i = 0; i < obs.length; i++) {
-          var r = obs[i];
+        for (i = 0; i < obs.length; i++) {
+          r = obs[i].r;
           if (r.right > band.left && r.left < band.right && r.bottom > y - gap && r.top < y + h + gap) { hit = r; break; }
         }
         if (!hit) { top = y; break; }
         y = Math.max(y, Math.ceil(hit.bottom + gap) - 2);
       }
-      el.style.top = (top === null ? 4 : top) + "px"; // no free band at all: back to the top edge
+      if (top === null) {
+        var best = Infinity;
+        for (y = 4; y + h <= vh - 4; y += 4) {
+          var cost = 0;
+          for (i = 0; i < obs.length; i++) {
+            r = obs[i].r;
+            var ow = Math.min(r.right, band.right) - Math.max(r.left, band.left), oh = Math.min(r.bottom, y + h) - Math.max(r.top, y);
+            if (ow > 0 && oh > 0) cost += ow * oh * obs[i].w;
+          }
+          if (cost < best) { best = cost; top = y; }
+        }
+      }
+      el.style.top = (top === null ? 4 : top) + "px";
       el.style.visibility = "visible";
     } catch (e) { el.style.visibility = "visible"; }
   }
