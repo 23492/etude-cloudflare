@@ -209,6 +209,9 @@ jobs:
           git -C etude checkout "$ETUDE_REF"
           bash scripts/patch-etude.sh etude "$SYNC_URL"
           cd etude
+          # overlay/web/src/etude-cf/access-session.ts: how the app tells an expired Cloudflare Access session from offline
+          # (no dependencies needed)
+          node --test test/etude-cf-access-session.test.ts
           npm ci --no-audit --no-fund
           # Type check: our overlay modules (web/src/etude-cf) and the Etude files our patches hook into must be clean;
           # other errors are Etude's own and only shown. (vite build strips types without checking them.)

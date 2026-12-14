@@ -1,0 +1,61 @@
+/* etude-cloudflare, sync-signin-banner.tsx: large, warning-coloured, slides in and then pulses calmly; still under reduced motion. */
+.sync-signin-wrap {
+  position: relative;
+  z-index: 1;
+  padding: max(10px, env(safe-area-inset-top)) 16px 0;
+}
+.sync-signin {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 56rem;
+  margin-inline: auto;
+  padding: 14px 16px 14px 18px;
+  border-radius: 16px;
+  background: var(--warning);
+  color: oklch(0.24 0.05 70);
+  text-decoration: none;
+  line-height: 1.3;
+  box-shadow: 0 0 0 0 color-mix(in oklab, var(--warning) 60%, transparent);
+  animation: sync-signin-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both, sync-signin-pulse 2.4s ease-in-out 0.7s infinite;
+}
+.sync-signin:hover .sync-signin-btn { text-decoration: underline; text-underline-offset: 3px; }
+.sync-signin-icon { flex: none; width: 28px; height: 28px; }
+.sync-signin-text { display: flex; min-width: 0; flex-direction: column; gap: 2px; font-size: 14px; }
+.sync-signin-text strong { font-size: 18px; font-weight: 650; }
+.sync-signin-btn {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: oklch(0.24 0.05 70);
+  color: var(--warning);
+  font-size: 15px;
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .sync-signin-wrap { padding-inline: 12px; }
+  .sync-signin { gap: 10px; padding: 12px 12px 12px 14px; }
+  .sync-signin-icon { width: 24px; height: 24px; }
+  .sync-signin-text { font-size: 13px; }
+  .sync-signin-text strong { font-size: 16px; }
+  .sync-signin-btn { padding: 8px 12px; font-size: 14px; }
+}
+/* The notice sits above the screen in its flow: screens that fill the viewport give up its height, so they still end at
+   the bottom edge (the study page's answer buttons included). --sync-signin-h is set by the component while it shows. */
+:root[data-sync-signin-shown] .min-h-dvh:not(.screen-study .min-h-dvh) { min-height: calc(100dvh - var(--sync-signin-h, 0px)); }
+:root[data-sync-signin-shown] main .screen-study,
+:root[data-sync-signin-shown] main .screen-fill { height: calc(100dvh - 48px - var(--sync-signin-h, 0px)); }
+:root[data-sync-signin-shown] main .screen-study.is-room,
+:root[data-sync-signin-shown] main .screen-fill.is-room { height: calc(100dvh - var(--sync-signin-h, 0px)); }
+@keyframes sync-signin-in {
+  from { opacity: 0; transform: translateY(-24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sync-signin-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--warning) 60%, transparent); }
+  50% { box-shadow: 0 0 0 7px color-mix(in oklab, var(--warning) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sync-signin { animation: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--warning) 45%, transparent); }
+}
