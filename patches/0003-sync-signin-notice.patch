@@ -1,0 +1,39 @@
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+index d6d6fdf..9a0cc31 100644
+--- a/web/src/App.tsx
++++ b/web/src/App.tsx
+@@ -31,6 +31,7 @@ import { AiConsentAtLaunch } from "@/components/ai-consent";
+ import { WinterGreetingHost } from "@/components/winter-greeting";
+ import { isWinterGreetingLandingRoute } from "@/lib/winter";
+ import { FeedbackHost } from "@/components/feedback-dialog";
++import { SyncSignInBanner } from "@/etude-cf/sync-signin-banner";
+ import { api } from "@/lib/api";
+ import { safeDecodeURIComponent } from "@/lib/http";
+ import { loadAvatar } from "@/lib/avatar";
+@@ -785,6 +786,9 @@ export function App() {
+         />
+       )}
+       {fullStudy ? (
++        <>
++        {/* An expired Cloudflare Access session, above the screen and in its flow (etude-cloudflare, web/src/etude-cf/sync-signin-banner.tsx). */}
++        <SyncSignInBanner />
+         <RouteHost
+           path={path}
+           search={search}
+@@ -792,6 +796,7 @@ export function App() {
+           phone={phone}
+           roomMode="scroll"
+         />
++        </>
+       ) : (
+         <div
+           data-shell-root
+@@ -824,6 +829,8 @@ export function App() {
+                     : "pb-32",
+               )}
+             >
++              {/* An expired Cloudflare Access session, above the screen and in its flow (etude-cloudflare, web/src/etude-cf/sync-signin-banner.tsx). */}
++              {path !== "/embed" && <SyncSignInBanner />}
+               <HomeHost active={path === "/start"} onEntry={setEntry} />
+               {path !== "/start" && (phone || !onWorkbench) && (
+                 <RouteHost
