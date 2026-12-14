@@ -213,9 +213,13 @@ jobs:
           # Type check: our overlay modules (web/src/etude-cf) and the Etude files our patches hook into must be clean;
           # other errors are Etude's own and only shown. (vite build strips types without checking them.)
           ours="web/src/etude-cf/|$(grep -h '^+++ b/web/' ../patches/*.patch | sed 's#^+++ b/##' | sort -u | paste -sd '|' -)"
-          npx tsc --noEmit -p web/tsconfig.json > /tmp/tsc.log 2>&1 || true
+          # Our modules must be in the program (a check that never saw them would pass on nothing).
+          seen=$(npx tsc -p web/tsconfig.json --listFilesOnly | grep -c '/web/src/etude-cf/') || true
+          [ "$seen" -ge 3 ] || { echo "::error::the type check doesn't see web/src/etude-cf ($seen files)"; exit 1; }
+          set +e; npx tsc --noEmit -p web/tsconfig.json > /tmp/tsc.log 2>&1; rc=$?; set -e
+          if [ $rc -ne 0 ] && ! grep -q 'error TS' /tmp/tsc.log; then cat /tmp/tsc.log; echo "::error::tsc failed without type errors"; exit 1; fi
           if grep -E "^($ours)" /tmp/tsc.log; then echo "::error::type errors in our modules or the files our patches change"; exit 1; fi
-          echo "type check: no errors in ${ours//|/, } ($(grep -c 'error TS' /tmp/tsc.log) elsewhere)"
+          echo "type check (tsc exit $rc, $seen overlay files): no errors in ${ours//|/, } ($(grep -c 'error TS' /tmp/tsc.log) elsewhere)"
           VITE_APP_BASE=/app ETUDE_BROWSER_OUT="$GITHUB_WORKSPACE/sync-worker/public/app" npm run build:browser
           rm -f "$GITHUB_WORKSPACE/sync-worker/public/app/harness.html"
           echo "files: $(find "$GITHUB_WORKSPACE/sync-worker/public" -type f | wc -l)"
