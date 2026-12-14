@@ -136,12 +136,22 @@
       el.style.visibility = "visible";
     } catch (e) { el.style.visibility = "visible"; }
   }
-  var placing = 0;
+  // The place is decided when the notice shows (and three more times right after, while the screen still renders), and
+  // again only when the route, the viewport or an open dialog changes. Not on scrolling or other content changes, so it
+  // doesn't jump while someone reads, and the scan doesn't run all the time.
+  var placing = 0, placed = null, seen = "", settle = 0;
+  function placeKey() {
+    return location.pathname + location.search + "|" + innerWidth + "x" + innerHeight + "|" + !!document.querySelector("[role=dialog]");
+  }
   function keepPlaced(el) {
+    placed = el; seen = placeKey(); settle = 3;
     place(el);
     if (placing) return;
-    // The screen under it can change while signing in (route, card, keyboard); re-place a few times a second while it shows.
-    placing = setInterval(function () { if (!el.isConnected) { clearInterval(placing); placing = 0; return; } place(el); }, 300);
+    placing = setInterval(function () {
+      if (!placed || !placed.isConnected) { clearInterval(placing); placing = 0; placed = null; return; }
+      var k = placeKey();
+      if (k !== seen || settle-- > 0) { seen = k; place(placed); }
+    }, 300);
   }
 
   function banner(text, ok) {
