@@ -33,7 +33,8 @@ const cfg = {
     PLANNER: env.PLANNER || "on",
     PLANNER_TZ: env.PLANNER_TZ || "Europe/Amsterdam",
   },
-  triggers: { crons: ["17 3 * * 1", "*/10 * * * *"] }, // weekly backup; certification planner
+  // One cron for both tasks: worker.js scheduled() picks the planner (every 10 minutes) or the weekly backup (Monday 03:17 UTC).
+  triggers: { crons: ["0,10,17,20,30,40,50 * * * *"] },
 };
 if (env.CUSTOM_DOMAIN) cfg.routes = [{ pattern: env.CUSTOM_DOMAIN, custom_domain: true }];
 const r2 = [];

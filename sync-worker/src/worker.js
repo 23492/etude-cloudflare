@@ -613,8 +613,15 @@ export default {
     return out;
   },
   async scheduled(event, env, ctx) {
-    // Weekly D1 export (Monday 03:17 UTC); the planner on every other tick (every 10 minutes).
-    if (event.cron === "17 3 * * 1") return ctx.waitUntil(backup(env));
-    if (env.PLANNER !== "off") ctx.waitUntil(runPlanner(env).catch((e) => console.error("planner", e?.message || e)));
+    // One cron ("0,10,17,20,30,40,50 * * * *", see scripts/render-wrangler.mjs), so the free plan's 5 crons per account
+    // go further. The task follows from the tick's own time (UTC), never from event.cron or the clock:
+    // the planner every 10 minutes, the weekly D1 export on Monday 03:17, nothing on the other :17 ticks.
+    const t = new Date(event.scheduledTime);
+    const minute = t.getUTCMinutes();
+    if (minute % 10 === 0) {
+      if (env.PLANNER !== "off") ctx.waitUntil(runPlanner(env).catch((e) => console.error("planner", e?.message || e)));
+      return;
+    }
+    if (minute === 17 && t.getUTCHours() === 3 && t.getUTCDay() === 1) return ctx.waitUntil(backup(env));
   },
 };
