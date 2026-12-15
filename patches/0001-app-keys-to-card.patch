@@ -1,5 +1,5 @@
 diff --git a/runtime/runtime.js b/runtime/runtime.js
-index a0bf077..fbc6b1f 100644
+index a0bf0776..fbc6b1f4 100644
 --- a/runtime/runtime.js
 +++ b/runtime/runtime.js
 @@ -6,6 +6,7 @@ import math from "./mathexpr.js";
@@ -27,7 +27,7 @@ index a0bf077..fbc6b1f 100644
      else if (msg.type === "locale") api?._locale(msg.locale, msg.strings, msg.stringLocales);
      else if (msg.type === "screen") api?._screen(msg.height, msg.fullscreen);
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index fe7c891..8de6eb6 100644
+index fe7c891e..8de6eb63 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
 @@ -11,6 +11,7 @@ import { MEDIA_EVENT, MEDIA_STATE_EVENT, mediaPending } from "@/lib/sync";
@@ -65,26 +65,26 @@ index fe7c891..8de6eb6 100644
            p.onLeaveFocus?.();
            break;
 diff --git a/web/src/pages/study.tsx b/web/src/pages/study.tsx
-index 5df5da5..93e9af9 100644
+index 9c0c6a8b..c1eb717e 100644
 --- a/web/src/pages/study.tsx
 +++ b/web/src/pages/study.tsx
-@@ -36,6 +36,7 @@ import {
- } from "@/components/study-shell";
+@@ -21,6 +21,7 @@ import { emitPluginReview } from "@/lib/plugins";
+ import { AnswerField, AskTab, CardStage, cardEyebrow, fixedRect, flyOff, studyScroller, turnOver, useGlide, useStudyTypeLabel, Composer, crumbPath, shownVerdict, Eyebrow, PinnedPrompt, RatingHelp, Ratings, reducedMotion, Slot, StickyPrompt, Suggestion, useSwapIn, Verdict, type FlipSide } from "@/components/study-shell";
  import { useI18n } from "@/lib/i18n";
  import { openFeedback } from "@/components/feedback-dialog";
 +import { useAppKeyOffer } from "@/etude-cf/app-keys";
+ import { warmupLimit, type Phase } from "./study/session";
+ import { useStudyActivity, useStudySession } from "./study/use-study-session";
+ import { useStudyChat } from "./study/use-study-chat";
+@@ -206,6 +207,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
  
- type Phase = "loading" | "answer" | "grading" | "result" | "done";
- 
-@@ -299,6 +300,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
-   const askInput = useRef<HTMLInputElement>(null);
-   const quiet = useRef(0);
+   const slotRef = useRef<HTMLDivElement>(null);
    const cardGenRef = useRef(0);
 +  const offerToCard = useAppKeyOffer(() => ({ frame: flip?.side === "back" ? backFrame.current : frame.current, phase, blocked: phoneMenuOpen || chatting || flipping, cardGen: cardGenRef, onKey }));
    const askAbortRef = useRef<AbortController | null>(null);
    useEffect(() => {
      return () => {
-@@ -1113,6 +1115,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
+@@ -740,6 +742,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
        }
        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
          if (e.key === " ") e.preventDefault();

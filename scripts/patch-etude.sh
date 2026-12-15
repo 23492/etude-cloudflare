@@ -43,8 +43,9 @@ for p in "$here"/patches/*.patch; do
 done
 
 # 3. Sync URL. (web/src/components/onboarding.tsx left this list with Etude v3.8.24, which removed that onboarding;
-# the new one names no Sync server.)
-files=(src/core/account.ts src/core/telemetry.ts web/src/components/settings-sync.tsx web/src/components/settings-account.tsx)
+# the new one names no Sync server. Etude v3.9.1 split web/src/components/settings-sync.tsx; its default server moved to
+# web/src/components/sync/flow.ts.)
+files=(src/core/account.ts src/core/telemetry.ts web/src/components/sync/flow.ts web/src/components/settings-account.tsx)
 for f in "${files[@]}"; do
   if [ ! -f "$f" ]; then problem "sync URL target $f no longer exists."; continue; fi
   if ! grep -q 'https://sync.etude.study' "$f"; then problem "sync URL target moved: $f no longer mentions sync.etude.study."; continue; fi
