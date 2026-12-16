@@ -1,5 +1,5 @@
 diff --git a/runtime/runtime.js b/runtime/runtime.js
-index a0bf0776..fbc6b1f4 100644
+index a0bf077..fbc6b1f 100644
 --- a/runtime/runtime.js
 +++ b/runtime/runtime.js
 @@ -6,6 +6,7 @@ import math from "./mathexpr.js";
@@ -27,7 +27,7 @@ index a0bf0776..fbc6b1f4 100644
      else if (msg.type === "locale") api?._locale(msg.locale, msg.strings, msg.stringLocales);
      else if (msg.type === "screen") api?._screen(msg.height, msg.fullscreen);
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index fe7c891e..8de6eb63 100644
+index 40c5617..71b882c 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
 @@ -11,6 +11,7 @@ import { MEDIA_EVENT, MEDIA_STATE_EVENT, mediaPending } from "@/lib/sync";
@@ -38,7 +38,7 @@ index fe7c891e..8de6eb63 100644
  
  // Where the serverless builds keep the editor kit, from this bundle file (assets/…). A variable, so
  // the bundler leaves it alone: the kit is built after the app.
-@@ -236,6 +237,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
+@@ -235,6 +236,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
  const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(props, ref) {
    const { t: translate } = useI18n();
    const iframe = useRef<HTMLIFrameElement>(null);
@@ -46,7 +46,7 @@ index fe7c891e..8de6eb63 100644
    const [height, setHeight] = useState(props.initialHeight ?? props.minHeight ?? 120);
    const snaps = useRef(new Map<number, (leaves: unknown[] | null) => void>());
    const [loaded, setLoaded] = useState(false);
-@@ -345,6 +347,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -344,6 +346,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      frameElement: () => iframe.current,
      playAudio: (opts) => post({ type: "audio", action: "play", ...(opts?.scope ? { scope: opts.scope } : {}), ...(opts?.skipSrcs ? { skipSrcs: opts.skipSrcs } : {}) }),
      stopAudio: () => post({ type: "audio", action: "stop" }),
@@ -54,7 +54,7 @@ index fe7c891e..8de6eb63 100644
    }), [post]);
  
    useEffect(() => {
-@@ -447,6 +450,9 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -446,6 +449,9 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
            }
            break;
          }
@@ -65,7 +65,7 @@ index fe7c891e..8de6eb63 100644
            p.onLeaveFocus?.();
            break;
 diff --git a/web/src/pages/study.tsx b/web/src/pages/study.tsx
-index 9c0c6a8b..c1eb717e 100644
+index f21ee41..bba6308 100644
 --- a/web/src/pages/study.tsx
 +++ b/web/src/pages/study.tsx
 @@ -21,6 +21,7 @@ import { emitPluginReview } from "@/lib/plugins";
@@ -76,7 +76,7 @@ index 9c0c6a8b..c1eb717e 100644
  import { warmupLimit, type Phase } from "./study/session";
  import { useStudyActivity, useStudySession } from "./study/use-study-session";
  import { useStudyChat } from "./study/use-study-chat";
-@@ -206,6 +207,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
+@@ -205,6 +206,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
  
    const slotRef = useRef<HTMLDivElement>(null);
    const cardGenRef = useRef(0);
@@ -89,6 +89,6 @@ index 9c0c6a8b..c1eb717e 100644
        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
          if (e.key === " ") e.preventDefault();
 +        if (offerToCard(e, t)) return;
-         onKey(e.key);
+         s.onKey(e.key);
        }
      };
