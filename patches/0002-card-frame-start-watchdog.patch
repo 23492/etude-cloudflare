@@ -1,5 +1,5 @@
 diff --git a/web/src/components/card-frame.tsx b/web/src/components/card-frame.tsx
-index 71b882c..74761a8 100644
+index d92170a..f3215e5 100644
 --- a/web/src/components/card-frame.tsx
 +++ b/web/src/components/card-frame.tsx
 @@ -2,6 +2,7 @@
@@ -10,38 +10,47 @@ index 71b882c..74761a8 100644
  import { api, type Grade } from "@/lib/api";
  import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
  import { cardStrings, I18N_EVENT, t, useI18n } from "@/lib/i18n";
-@@ -242,7 +243,8 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -427,7 +428,8 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
    const [loaded, setLoaded] = useState(false);
    const latest = useRef(props);
    latest.current = props;
 -  const onField = useFieldOnScreen(iframe, props.frameKey);
-+  const start = useCardStart(props, loaded, (src) => { const type = typeOfSrc(src); if (type) forgetTypePrefs(type); }, height);
++  const start = useCardStart(props, loaded, (src) => { const type = typeOfSrc(src); if (type) forgetTypePrefs(type); }, height, { cached: getSyncLocalHtml, fetch: fetchLocalHtml });
 +  const onField = useFieldOnScreen(iframe, start.fieldKey);
  
    const post = useCallback((msg: Record<string, unknown>, transfer: Transferable[] = []) => {
      iframe.current?.contentWindow?.postMessage({ etude: 1, ...msg }, "*", transfer);
-@@ -295,19 +297,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -480,28 +482,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
    // HTML from the core and show it as srcdoc. The frame then asks for media over postMessage. (A
    // sandboxed frame loaded by URL wouldn't work offline: the service worker doesn't serve it.)
    const local = isLocal() && !props.html && !!props.src;
--  const [localHtml, setLocalHtml] = useState<string | null>(null);
+-  const reloadKey = local && props.src && !isVersionedFrameSrc(props.src) ? props.frameKey : "";
+-  const syncLocalHtml = local && props.src ? getSyncLocalHtml(props.src) : undefined;
+-  const [fetchedLocal, setFetchedLocal] = useState<{ src: string; reloadKey: string; html: string } | null>(null);
+-  const localHtml =
+-    syncLocalHtml ??
+-    (local && props.src && fetchedLocal?.src === props.src && fetchedLocal.reloadKey === reloadKey ? fetchedLocal.html : null);
 -  useEffect(() => {
--    if (!local) return;
+-    if (!local || !props.src) return;
+-    const src = props.src;
+-    if (getSyncLocalHtml(src) !== undefined) return;
 -    let live = true;
--    setLocalHtml(null);
--    etudeFetch(props.src!)
--      .then((r) => r.text())
--      .then((html) => live && setLocalHtml(html))
--      .catch((e) => { if (live) latest.current.onError?.(String(e?.message ?? e)); });
+-    fetchLocalHtml(src)
+-      .then((html) => {
+-        if (live) setFetchedLocal({ src, reloadKey, html });
+-      })
+-      .catch((e) => {
+-        if (live) latest.current.onError?.(String(e?.message ?? e));
+-      });
 -    return () => {
 -      live = false;
 -    };
--  }, [local, props.src, props.frameKey]);
+-  }, [local, props.src, reloadKey]);
 +  const localHtml = start.html;
  
    // With a server, unsaved HTML (type editor, Market previews) is posted once and loaded by URL:
    // a srcdoc frame inherits the app page's Content-Security-Policy, which blocks a card's inline code.
-@@ -353,14 +343,16 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -547,14 +528,16 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      setLoaded(false);
      let midiUnsub: (() => void) | null = null;
      let deckEventsSent = 0;
@@ -59,16 +68,16 @@ index 71b882c..74761a8 100644
              .catch(() => ({}))
              .then((prefs) => {
                if (e.source !== iframe.current?.contentWindow) return;
-@@ -530,7 +522,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -744,7 +727,7 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
        midiUnsub = null;
        window.removeEventListener("message", onMessage);
      };
--  }, [props.frameKey, post, onField]);
-+  }, [start.loadKey, post, onField]);
+-  }, [props.frameKey, post, onField, phone]);
++  }, [start.loadKey, post, onField, phone]);
  
    const source = served ? undefined : props.html ?? (local ? localHtml : undefined);
    const nonce = (globalThis as { __etudeFrameNonce?: string }).__etudeFrameNonce ?? "";
-@@ -564,8 +556,10 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
+@@ -795,8 +778,10 @@ const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(
      };
    }, [post]);
  
@@ -80,16 +89,16 @@ index 71b882c..74761a8 100644
        title={translate("study.frame.title")}
        sandbox="allow-scripts"
 diff --git a/web/src/lib/sync.ts b/web/src/lib/sync.ts
-index be40d5c..8a582db 100644
+index 537a7b9..d34039d 100644
 --- a/web/src/lib/sync.ts
 +++ b/web/src/lib/sync.ts
 @@ -1,4 +1,5 @@
  import { etudeFetch } from "./transport";
 +import { trackSync } from "../etude-cf/sync-state";
  
- /** What the app needs from the sync status: events and media files that came from other devices. */
- export type SyncSeen = { received?: number; lastSync?: string | null; media?: { active: boolean; received: number; error?: string | null } };
-@@ -44,7 +45,7 @@ async function runAutoSync(o: { pendingOnly?: boolean }): Promise<SyncSeen | nul
+ /** Collection and media status used by the shell. */
+ export type SyncSeen = {
+@@ -58,7 +59,7 @@ async function runAutoSync(o: { pendingOnly?: boolean }): Promise<SyncSeen | nul
    syncStatusGen++;
    syncStatusCache = null;
    try {
