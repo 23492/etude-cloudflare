@@ -93,11 +93,17 @@ export interface StartProps {
 type Tries = { key: string; n: number; from: number; failed: string | null };
 
 /**
+ * Etude's own cache of local frame HTML (card-frame.tsx, since 3.10.2): `cached(src)` is the HTML it already has (so a
+ * card of a type seen before is put up on the first paint), `fetch(src)` asks the core and fills that cache.
+ */
+export type HtmlCache = { cached(src: string): string | undefined; fetch(src: string): Promise<string> };
+
+/**
  * The start watchdog of one card frame. `loaded` is the frame's own "mounted" state; `forgetPrefs(src)` drops the
  * cached preferences of the card's type (a reload asks again). Returns:
  * - `loadKey`: the frame's key for this load (frameKey, then frameKey#1, #2 for loads again); the iframe, its message
  *   effect and useFieldOnScreen follow it, so a load again is a fresh frame.
- * - `html`: with no server, this load's HTML (null until it is here), in place of the frame's own fetch: the frame is
+ * - `html`: with no server, this load's HTML (null until it is here, through htmlCache on the first load), in place of the frame's own fetch: the frame is
  *   put up only once its HTML is there, with that HTML as its srcdoc from the start, so it navigates exactly once.
  *   A frame put up empty and given its HTML a few milliseconds later navigates two or three times in a row, and with
  *   the sandboxed frame in a process of its own (desktop Chrome, Brave) such a run can end on the empty document.
@@ -105,7 +111,7 @@ type Tries = { key: string; n: number; from: number; failed: string | null };
  * - `messages(replayMounted)`: per message effect, a watcher for the card's messages (see CardMessages).
  * - `shield`: what to show instead of the frame (the error panel, or a placeholder while the HTML comes), or null.
  */
-export function useCardStart(props: StartProps, loaded: boolean, forgetPrefs: (src: string | undefined) => void, height: number) {
+export function useCardStart(props: StartProps, loaded: boolean, forgetPrefs: (src: string | undefined) => void, height: number, htmlCache?: HtmlCache) {
   const latest = useRef(props);
   latest.current = props;
   const forget = useRef(forgetPrefs);
@@ -165,30 +171,39 @@ export function useCardStart(props: StartProps, loaded: boolean, forgetPrefs: (s
 
   // With no server (the core runs in this tab), a served frame can't be loaded by URL: its HTML is fetched from the
   // core and shown as srcdoc. The HTML is kept with the load (and src) it was fetched for.
+  // The first load goes through Etude's own HTML cache (htmlCache): HTML it already has is used at once, and what it
+  // fetches it keeps for the next card of the type. A load again asks the core itself, so a frame that didn't start
+  // never gets the same cached HTML twice, and an error status from the core ends that load with its status.
   const local = isLocal() && !props.html && !!props.src;
   const docKey = `${loadKey} ${props.src}`;
+  const cache = run.n === 0 ? htmlCache : undefined;
+  const hit = local && cache ? cache.cached(props.src!) : undefined;
   const [localHtml, setLocalHtml] = useState<{ key: string; html: string } | null>(null);
-  const html = local && localHtml?.key === docKey ? localHtml.html : null;
+  const html = local ? (localHtml?.key === docKey ? localHtml.html : hit ?? null) : null;
   const waitingForHtml = local && html === null;
+  const cachedHit = hit !== undefined;
   useEffect(() => {
     if (!local) return;
+    const noteHtml = note.current;
+    if (cachedHit) return void noteHtml("html cached");
     let live = true;
     const key = loadKey;
     const doc = docKey;
-    const noteHtml = note.current;
-    noteHtml("html asked");
-    etudeFetch(latest.current.src!)
-      .then((r) => {
-        noteHtml(`html ${r.status}`);
-        // An error page isn't the card: shown as the frame, it would never start.
-        if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
-        return r.text();
-      })
-      .then((text) => live && setLocalHtml({ key: doc, html: text }))
-      .catch((e) => live && giveUp(key, String(e?.message ?? e)));
+    const src = latest.current.src!;
+    noteHtml(cache ? "html asked (shared)" : "html asked");
+    const text = cache
+      ? cache.fetch(src).then((t) => (noteHtml("html here"), t))
+      : etudeFetch(src).then((r) => {
+          noteHtml(`html ${r.status}`);
+          // An error page isn't the card: shown as the frame, it would never start.
+          if (!r.ok) throw new Error(`the card's frame came back with ${r.status}`);
+          return r.text();
+        });
+    text.then((t) => live && setLocalHtml({ key: doc, html: t })).catch((e) => live && giveUp(key, String(e?.message ?? e)));
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [local, props.src, loadKey, docKey, giveUp]);
 
   // The watchdog: no "mounted" in time, load the frame again (or give up, see giveUp).

@@ -1,16 +1,16 @@
 diff --git a/web/src/App.tsx b/web/src/App.tsx
-index 80b6d9d..c53e29b 100644
+index 4ff9c5c..8acea06 100644
 --- a/web/src/App.tsx
 +++ b/web/src/App.tsx
-@@ -34,6 +34,7 @@ import { AiConsentAtLaunch } from "@/components/ai-consent";
- import { isWinterGreetingLandingRoute, shouldShowWinterGreeting, WINTER_GREETING_OPEN_EVENT } from "@/lib/winter";
+@@ -25,6 +25,7 @@ import { isLocal } from "@/lib/transport";
+ import { SyncCoordinator } from "@/components/sync-coordinator";
+ import { isWinterGreetingLandingRoute } from "@/lib/winter";
  import { FeedbackHost } from "@/components/feedback-dialog";
- import { OnboardingTour } from "@/components/onboarding-tour";
 +import { SyncSignInBanner } from "@/etude-cf/sync-signin-banner";
- import { api } from "@/lib/api";
- import { safeDecodeURIComponent } from "@/lib/http";
  import { loadAvatar } from "@/lib/avatar";
-@@ -826,6 +827,9 @@ export function App() {
+ import { AvatarDialogHost } from "@/components/avatar";
+ import { TerminalHost } from "@/components/terminal-host";
+@@ -311,6 +312,9 @@ export function App() {
          />
        )}
        {fullStudy ? (
@@ -20,15 +20,15 @@ index 80b6d9d..c53e29b 100644
          <RouteHost
            path={path}
            search={search}
-@@ -833,6 +837,7 @@ export function App() {
-           phone={phone}
-           roomMode="scroll"
+@@ -320,6 +324,7 @@ export function App() {
+           onProfile={setChatWith}
+           onChanged={handleDataChanged}
          />
 +        </>
        ) : (
+         <>
          <div
-           data-shell-root
-@@ -865,6 +870,8 @@ export function App() {
+@@ -353,6 +358,8 @@ export function App() {
                      : "pb-32",
                )}
              >
